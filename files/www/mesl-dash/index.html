@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MESL</title>
+  <style>
+    :root {
+      --sidebar: #0b1220;
+      --sidebar-hover: #152033;
+      --bg: #0f172a;
+      --panel: #111827;
+      --card: #1e293b;
+      --line: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-fg: #0f172a;
+      --up: #f87171;
+      --down: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --fake: #fb923c;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; }
+    a { color: inherit; text-decoration: none; }
+    button, input, select { font: inherit; }
+    .shell { display: flex; height: 100%; min-height: 100dvh; }
+    .sidebar {
+      width: 220px; flex-shrink: 0; background: var(--sidebar); display: flex; flex-direction: column;
+      border-right: 1px solid #1e293b; padding: 16px 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
+    .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, #38bdf8, #818cf8); color: #0f172a; display: grid; place-items: center; font-weight: 700; }
+    .brand-name { font-weight: 650; letter-spacing: .02em; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+    .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .nav-link { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; color: var(--muted); }
+    .nav-link svg { width: 18px; height: 18px; flex-shrink: 0; }
+    .nav-link:hover { background: var(--sidebar-hover); color: var(--text); }
+    .nav-link.is-active { color: var(--primary); background: linear-gradient(90deg, rgba(56,189,248,.18), rgba(56,189,248,.06)); }
+    .nav-link.is-active::before { content: ""; position: absolute; left: 0; top: 20%; height: 60%; width: 3px; border-radius: 0 2px 2px 0; background: var(--primary); box-shadow: 0 0 8px rgba(56,189,248,.6); }
+    .sidebar-foot { font-size: 11px; color: var(--muted); padding: 10px 12px 4px; word-break: break-all; }
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px 8px; }
+    .topbar h1 { margin: 0; font-size: 22px; font-weight: 650; }
+    .traffic { display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; font-size: 13px; }
+    .up { color: var(--up); } .down { color: var(--down); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+    .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,.2); }
+    .content { flex: 1; overflow: auto; padding: 8px 20px 24px; }
+    .page { display: none; } .page.is-on { display: block; }
+    .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+    @media (max-width: 1200px) { .stats { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 720px) {
+      .sidebar { display: none; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .content { padding: 8px 12px 20px; }
+    }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); }
+    .stat:hover { transform: translateY(-2px); border-color: #475569; }
+    .stat .k { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+    .stat .icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(56,189,248,.12); color: var(--primary); }
+    .stat .n { font-size: 22px; font-weight: 650; margin-top: 8px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+    .split { display: grid; grid-template-columns: 1.4fr .8fr; gap: 12px; margin-top: 12px; }
+    @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+    .card h2 { margin: 0 0 10px; font-size: 13px; color: var(--muted); font-weight: 600; }
+    .chart-card { padding-bottom: 10px; }
+    .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+    .chart-head h2 { margin: 0; }
+    .chart-legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); }
+    .chart-legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+    .chart-legend .lg i { width: 10px; height: 3px; border-radius: 999px; display: block; }
+    .chart-legend .lg.down i { background: var(--down); box-shadow: 0 0 8px rgba(56,189,248,.45); }
+    .chart-legend .lg.up i { background: var(--up); box-shadow: 0 0 8px rgba(248,113,113,.4); }
+    .chart-window { font-variant-numeric: tabular-nums; }
+    .chart-stage { position: relative; height: 248px; border-radius: 12px; background: #0f172a; overflow: hidden; }
+    .traffic-chart { width: 100%; height: 100%; display: block; }
+    .chart-tip {
+      position: absolute; pointer-events: none; min-width: 128px;
+      background: #111827; color: var(--text); border: 1px solid var(--line);
+      border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.45;
+      box-shadow: 0 10px 28px rgba(0,0,0,.38); z-index: 2;
+    }
+    .chart-tip .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+    .chart-tip .r { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+    .chart-tip .r span:first-child { color: var(--muted); }
+    .iface-row, .proxy-row { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #293548; font-size: 13px; }
+    .tag { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; font-size: 11px; color: var(--muted); }
+    .tag.fake { color: var(--fake); border-color: #7c3f12; }
+    .tag.proxy { color: var(--primary); border-color: #0369a1; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    input[type=text], select { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+    input[type=text]:focus, select:focus { outline: 2px solid rgba(56,189,248,.35); border-color: var(--primary); }
+    .btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+    .btn:hover { border-color: var(--primary); color: var(--primary); }
+    .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: transparent; font-weight: 650; }
+    .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #1e293b; font-size: 12.5px; white-space: nowrap; }
+    th { position: sticky; top: 0; background: #172033; color: var(--muted); font-weight: 550; cursor: pointer; user-select: none; }
+    th[data-group].is-group { color: var(--primary); }
+    tr:hover td { background: #172033; }
+    tr.group-row { cursor: pointer; }
+    tr.group-row td { background: #152033; font-weight: 600; border-bottom-color: #334155; }
+    tr.group-row:hover td { background: #1b2a44; }
+    .chev { display: inline-block; width: 1.1em; transition: transform .15s; }
+    .chev.is-closed { transform: rotate(-90deg); }
+    td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    td.host { font-weight: 550; }
+    .empty { color: var(--muted); padding: 28px; text-align: center; }
+    .verdict { margin-top: 12px; padding: 12px; border-radius: 12px; background: #172033; border: 1px solid var(--line); }
+    .verdict b { display: block; margin-bottom: 4px; }
+    .v-fake-ip, .v-firewall-hijack { border-color: #9a3412; background: #2a1a10; }
+    .v-real-ip { border-color: #065f46; background: #10241f; }
+    .v-no-answer { border-color: #9f1239; background: #2a1018; }
+    .addrs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip { background: #0f172a; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .chip.fake { color: var(--fake); }
+    .hint { color: var(--muted); font-size: 12px; }
+    .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+    .now { color: var(--primary); font-weight: 650; }
+    .menu { display: none; }
+    @media (max-width: 720px) {
+      .menu { display: inline-flex; }
+      .sidebar.is-open { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 20; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="logo">M</div>
+        <div><div class="brand-name">MESL</div><div class="brand-sub">观察面板</div></div>
+      </div>
+      <nav class="nav" id="nav">
+        <a href="#overview" class="nav-link is-active" data-page="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1v-10.5z"/></svg>
+          概览
+        </a>
+        <a href="#proxies" class="nav-link" data-page="proxies">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          代理
+        </a>
+        <a href="#rules" class="nav-link" data-page="rules">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+          规则
+        </a>
+        <a href="#connections" class="nav-link" data-page="connections">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7h.01M17 7h.01M7 17h.01M17 17h.01"/><path d="M8 7h8M7 8v8M16 8v8M8 17h8"/></svg>
+          连接
+        </a>
+        <a href="#lookup" class="nav-link" data-page="lookup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3-3"/></svg>
+          查询
+        </a>
+      </nav>
+      <div class="sidebar-foot" id="endpoint">未连接</div>
+    </aside>
+    <section class="main">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:10px">
+          <button class="btn menu" id="menu-btn" type="button">菜单</button>
+          <h1 id="page-title">概览</h1>
+        </div>
+        <div class="traffic">
+          <span class="up" id="up-rate">↑ 0 B/s</span>
+          <span class="down" id="down-rate">↓ 0 B/s</span>
+          <span class="dot" id="dot"></span>
+        </div>
+      </header>
+      <div class="content">
+        <section class="page is-on" id="page-overview">
+          <div class="stats">
+            <div class="stat"><div class="k"><span class="icon">↑</span>上传</div><div class="n up" id="ov-up">—</div></div>
+            <div class="stat"><div class="k"><span class="icon">↓</span>下载</div><div class="n down" id="ov-down">—</div></div>
+            <div class="stat"><div class="k">上传总量</div><div class="n" id="ov-up-total">—</div></div>
+            <div class="stat"><div class="k">下载总量</div><div class="n" id="ov-down-total">—</div></div>
+            <div class="stat"><div class="k">活跃连接</div><div class="n" id="ov-conns">—</div></div>
+            <div class="stat"><div class="k">DNS 劫持</div><div class="n" id="ov-dns">—</div></div>
+          </div>
+          <div class="split">
+            <div class="card chart-card">
+              <div class="chart-head">
+                <h2>流量走势</h2>
+                <div class="chart-legend">
+                  <span class="lg down"><i></i>下载</span>
+                  <span class="lg up"><i></i>上传</span>
+                  <span class="chart-window" id="chart-window">近 3 分钟</span>
+                </div>
+              </div>
+              <div class="chart-stage" id="chart-stage">
+                <svg class="traffic-chart" id="spark" role="img" aria-label="上传与下载速率走势"></svg>
+                <div class="chart-tip" id="chart-tip" hidden></div>
+              </div>
+            </div>
+            <div class="card">
+              <h2>网卡</h2>
+              <div id="ifaces"></div>
+            </div>
+          </div>
+        </section>
+        <section class="page" id="page-proxies">
+          <div id="proxy-groups" class="groups"><div class="empty">读取代理组…</div></div>
+        </section>
+        <section class="page" id="page-rules">
+          <div class="toolbar">
+            <input id="rule-filter" type="text" placeholder="搜索类型 / 域名 / IP / 策略" style="flex:1;min-width:180px" />
+            <select id="rule-type"><option value="">全部类型</option></select>
+            <span class="hint" id="rule-meta"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>类型</th><th>内容</th><th>策略</th></tr></thead>
+              <tbody id="rules-body"><tr><td colspan="3" class="empty">读取规则…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="page" id="page-connections">
+          <div class="toolbar">
+            <input id="filter" type="text" placeholder="过滤主机 / 源 / 规则 / 出站" style="flex:1;min-width:180px" />
+            <select id="src-filter"><option value="">全部来源</option></select>
+            <button class="btn" type="button" id="only-fake">只看 Fake-IP</button>
+            <button class="btn" type="button" id="clear-group" hidden>取消分组</button>
+            <span class="hint" id="conn-meta"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-group="host" title="点击按主机分组">主机</th>
+                  <th data-group="proto" title="点击按类型分组">类型</th>
+                  <th data-group="src" title="点击按来源分组">来源</th>
+                  <th data-group="dst" title="点击按目标分组">目标</th>
+                  <th data-group="rule" title="点击按规则分组">规则</th>
+                  <th data-group="chains" title="点击按出站分组">出站</th>
+                  <th data-sort="download" title="点击排序">下载</th>
+                  <th data-sort="upload" title="点击排序">上传</th>
+                </tr>
+              </thead>
+              <tbody id="conn-body"><tr><td colspan="8" class="empty">等待连接数据…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="page" id="page-lookup">
+          <div class="card" style="max-width:720px">
+            <h2>识别域名是否被代理接管</h2>
+            <form id="lookup-form" class="toolbar">
+              <input id="domain" type="text" placeholder="例如 www.google.com" autocomplete="off" spellcheck="false" style="flex:1" />
+              <button class="btn primary" type="submit">查询</button>
+            </form>
+            <div id="lookup-out"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </div>
+  <script>
+    const API = "/cgi-bin/mesl-dash";
+    const titles = { overview: "概览", proxies: "代理", rules: "规则", connections: "连接", lookup: "查询" };
+    let onlyFake = false, lastConns = [], lastRules = [], sortKey = "download", sortDesc = true;
+    let groupKey = "", collapsedGroups = {};
+    let prevTotals = null, spark = [], hoverIdx = -1;
+    const SPARK_MS = 3 * 60 * 1000;
+    const $ = (id) => document.getElementById(id);
+
+    function fmtBps(n) {
+      n = Number(n) || 0;
+      const abs = Math.abs(n);
+      if (abs < 1000) return n.toFixed(0) + " B/s";
+      if (abs < 1e6) return (n / 1e3).toFixed(1) + " KB/s";
+      if (abs < 1e9) return (n / 1e6).toFixed(2) + " MB/s";
+      return (n / 1e9).toFixed(2) + " GB/s";
+    }
+    function fmtBytes(n) {
+      n = Number(n) || 0;
+      if (n < 1000) return n + " B";
+      if (n < 1e6) return (n / 1e3).toFixed(1) + " KB";
+      if (n < 1e9) return (n / 1e6).toFixed(2) + " MB";
+      return (n / 1e9).toFixed(2) + " GB";
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    }
+    async function api(action, params = {}) {
+      const q = new URLSearchParams({ action, ...params });
+      const r = await fetch(API + "?" + q.toString(), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }
+
+    function showPage(name) {
+      document.querySelectorAll(".page").forEach((el) => el.classList.toggle("is-on", el.id === "page-" + name));
+      document.querySelectorAll(".nav-link").forEach((el) => el.classList.toggle("is-active", el.dataset.page === name));
+      $("page-title").textContent = titles[name] || name;
+      $("sidebar").classList.remove("is-open");
+      if (name === "rules") loadRules();
+      if (name === "proxies") loadProxies();
+    }
+    window.addEventListener("hashchange", () => showPage((location.hash || "#overview").slice(1)));
+    $("menu-btn").addEventListener("click", () => $("sidebar").classList.toggle("is-open"));
+    $("chart-stage").addEventListener("pointermove", (ev) => {
+      if (spark.length < 2) return;
+      const plot = chartLayout();
+      const x = ev.clientX - $("chart-stage").getBoundingClientRect().left;
+      if (x < plot.x0 || x > plot.x1) {
+        if (hoverIdx !== -1) { hoverIdx = -1; renderSpark(); }
+        return;
+      }
+      const t = plot.t0 + ((x - plot.x0) / plot.pw) * SPARK_MS;
+      let next = 0, best = Infinity;
+      for (let i = 0; i < spark.length; i++) {
+        const d = Math.abs(spark[i].t - t);
+        if (d < best) { best = d; next = i; }
+      }
+      if (best > 4000) {
+        if (hoverIdx !== -1) { hoverIdx = -1; renderSpark(); }
+        return;
+      }
+      if (next === hoverIdx) return;
+      hoverIdx = next;
+      renderSpark();
+    });
+    $("chart-stage").addEventListener("pointerleave", () => {
+      hoverIdx = -1;
+      renderSpark();
+    });
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => renderSpark()).observe($("chart-stage"));
+    }
+
+    function normalizeConn(c) {
+      const m = c.metadata || {};
+      const dst = c.dst || m.destinationIP || "";
+      const host = c.host || m.host || "";
+      return {
+        proto: (c.proto || m.network || "").toUpperCase(),
+        src: c.src || m.sourceIP || "",
+        sport: c.sport || m.sourcePort || "",
+        dst, dport: c.dport || m.destinationPort || "",
+        host,
+        rule: c.rule || "",
+        chains: Array.isArray(c.chains) ? c.chains.join(" → ") : (c.chains || ""),
+        fake_ip: !!(c.fake_ip || /^198\.1[89]\./.test(dst)),
+        upload: c.upload || 0,
+        download: c.download || 0,
+      };
+    }
+
+    function fmtClock(ts) {
+      const d = new Date(ts);
+      return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    }
+    function fmtAxis(n) {
+      n = Number(n) || 0;
+      if (n <= 0) return "0";
+      const units = [[1e9, "G"], [1e6, "M"], [1e3, "K"]];
+      for (let i = 0; i < units.length; i++) {
+        const base = units[i][0], u = units[i][1];
+        if (n >= base) {
+          const v = n / base;
+          return (v >= 10 || Math.abs(v - Math.round(v)) < 1e-6 ? v.toFixed(0) : v.toFixed(1)) + u;
+        }
+      }
+      return n >= 10 ? n.toFixed(0) : n.toFixed(1);
+    }
+    function niceMax(v) {
+      v = Number(v) || 0;
+      if (v <= 0) return 1e6;
+      const pow = Math.pow(10, Math.floor(Math.log10(v)));
+      const n = v / pow;
+      const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+      return nice * pow;
+    }
+    function monotonePath(xs, ys) {
+      const n = ys.length;
+      if (n === 0) return "";
+      if (n === 1) return "M" + xs[0].toFixed(1) + "," + ys[0].toFixed(1);
+      const d = [], m = new Array(n);
+      for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(xs[i + 1] - xs[i], 1e-6);
+      m[0] = d[0];
+      m[n - 1] = d[n - 2];
+      for (let i = 1; i < n - 1; i++) m[i] = (d[i - 1] + d[i]) / 2;
+      for (let i = 0; i < n - 1; i++) {
+        if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+        const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+        if (s > 9) {
+          const t = 3 / Math.sqrt(s);
+          m[i] = t * a * d[i];
+          m[i + 1] = t * b * d[i];
+        }
+      }
+      let p = "M" + xs[0].toFixed(1) + "," + ys[0].toFixed(1);
+      for (let i = 0; i < n - 1; i++) {
+        const dx = xs[i + 1] - xs[i];
+        p += " C" + (xs[i] + dx / 3).toFixed(1) + "," + (ys[i] + m[i] * dx / 3).toFixed(1) +
+          " " + (xs[i + 1] - dx / 3).toFixed(1) + "," + (ys[i + 1] - m[i + 1] * dx / 3).toFixed(1) +
+          " " + xs[i + 1].toFixed(1) + "," + ys[i + 1].toFixed(1);
+      }
+      return p;
+    }
+    function seriesYs(key, plot) {
+      return spark.map((s) => plot.y0 - (s[key] / plot.max) * plot.h);
+    }
+    function pruneSpark(now) {
+      const cut = now - SPARK_MS;
+      while (spark.length && spark[0].t < cut) spark.shift();
+    }
+    function areaFrom(line, xs, plot) {
+      if (!xs.length) return "";
+      return line + " L" + xs[xs.length - 1].toFixed(1) + "," + plot.y0.toFixed(1) +
+        " L" + xs[0].toFixed(1) + "," + plot.y0.toFixed(1) + " Z";
+    }
+    function chartLayout() {
+      const svg = $("spark");
+      const stage = $("chart-stage");
+      const w = Math.max(stage.clientWidth || 640, 280);
+      const h = Math.max(stage.clientHeight || 248, 180);
+      const pad = { l: 48, r: 16, t: 18, b: 28 };
+      const t1 = Date.now();
+      const t0 = t1 - SPARK_MS;
+      const max = niceMax(Math.max(...spark.map((s) => Math.max(s.up, s.down)), 0));
+      return {
+        svg, w, h, max, t0, t1,
+        x0: pad.l, y0: h - pad.b, x1: w - pad.r, y1: pad.t,
+        pw: w - pad.l - pad.r, ph: h - pad.t - pad.b
+      };
+    }
+    function xAtTime(t, plot) {
+      return plot.x0 + ((t - plot.t0) / SPARK_MS) * plot.pw;
+    }
+    function renderSpark() {
+      const plot = chartLayout();
+      const { svg, w, h, max } = plot;
+      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+      svg.setAttribute("preserveAspectRatio", "none");
+      $("chart-window").textContent = "近 3 分钟";
+      const ticks = 4;
+      let grid = "";
+      for (let i = 0; i <= ticks; i++) {
+        const y = plot.y0 - (i / ticks) * plot.ph;
+        const val = max * i / ticks;
+        grid += '<line x1="' + plot.x0 + '" y1="' + y.toFixed(1) + '" x2="' + plot.x1 + '" y2="' + y.toFixed(1) +
+          '" stroke="#1e293b" stroke-width="1"/>';
+        grid += '<text x="' + (plot.x0 - 8) + '" y="' + (y + 4).toFixed(1) +
+          '" text-anchor="end" fill="#64748b" font-size="11">' + fmtAxis(val) + "</text>";
+      }
+      for (let i = 1; i < 3; i++) {
+        const vx = xAtTime(plot.t0 + i * 60 * 1000, plot);
+        grid += '<line x1="' + vx.toFixed(1) + '" y1="' + plot.y1 + '" x2="' + vx.toFixed(1) + '" y2="' + plot.y0 +
+          '" stroke="#1e293b" stroke-width="1"/>';
+      }
+      const defs =
+        '<defs>' +
+          '<linearGradient id="gDown" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#38bdf8" stop-opacity=".42"/>' +
+            '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>' +
+          "</linearGradient>" +
+          '<linearGradient id="gUp" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#f87171" stop-opacity=".36"/>' +
+            '<stop offset="100%" stop-color="#f87171" stop-opacity="0"/>' +
+          "</linearGradient>" +
+        "</defs>";
+      if (spark.length < 2) {
+        svg.innerHTML = defs + grid +
+          '<text x="' + ((plot.x0 + plot.x1) / 2).toFixed(1) + '" y="' + ((plot.y0 + plot.y1) / 2).toFixed(1) +
+          '" text-anchor="middle" fill="#64748b" font-size="13">正在采集流量…</text>';
+        $("chart-tip").hidden = true;
+        return;
+      }
+      const xs = spark.map((s) => xAtTime(s.t, plot));
+      const downY = seriesYs("down", { y0: plot.y0, h: plot.ph, max });
+      const upY = seriesYs("up", { y0: plot.y0, h: plot.ph, max });
+      const downLine = monotonePath(xs, downY);
+      const upLine = monotonePath(xs, upY);
+      let hover = "";
+      if (hoverIdx >= 0 && hoverIdx < spark.length) {
+        const hx = xs[hoverIdx];
+        hover =
+          '<line x1="' + hx.toFixed(1) + '" y1="' + plot.y1 + '" x2="' + hx.toFixed(1) + '" y2="' + plot.y0 +
+          '" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3"/>' +
+          '<circle cx="' + hx.toFixed(1) + '" cy="' + downY[hoverIdx].toFixed(1) + '" r="4" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>' +
+          '<circle cx="' + hx.toFixed(1) + '" cy="' + upY[hoverIdx].toFixed(1) + '" r="4" fill="#0f172a" stroke="#f87171" stroke-width="2"/>';
+      }
+      svg.innerHTML = defs + grid +
+        '<path d="' + areaFrom(downLine, xs, plot) + '" fill="url(#gDown)"/>' +
+        '<path d="' + areaFrom(upLine, xs, plot) + '" fill="url(#gUp)"/>' +
+        '<path d="' + downLine + '" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+        '<path d="' + upLine + '" fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+        hover +
+        '<text x="' + plot.x0 + '" y="' + (h - 8) + '" fill="#64748b" font-size="11">' + fmtClock(plot.t0) + "</text>" +
+        '<text x="' + ((plot.x0 + plot.x1) / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" fill="#64748b" font-size="11">' + fmtClock(plot.t0 + SPARK_MS / 2) + "</text>" +
+        '<text x="' + plot.x1 + '" y="' + (h - 8) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtClock(plot.t1) + "</text>";
+      const tip = $("chart-tip");
+      if (hoverIdx >= 0 && hoverIdx < spark.length) {
+        const s = spark[hoverIdx];
+        tip.hidden = false;
+        tip.innerHTML = '<div class="t">' + fmtClock(s.t) + '</div>' +
+          '<div class="r down"><span>下载</span><span>' + fmtBps(s.down) + "</span></div>" +
+          '<div class="r up"><span>上传</span><span>' + fmtBps(s.up) + "</span></div>";
+        const hx = xs[hoverIdx];
+        const tw = tip.offsetWidth || 128;
+        const th = tip.offsetHeight || 64;
+        let left = hx + 12;
+        if (left + tw > w - 8) left = hx - tw - 12;
+        tip.style.left = Math.max(8, left) + "px";
+        tip.style.top = Math.max(8, Math.min(h - th - 8, 24)) + "px";
+      } else {
+        tip.hidden = true;
+      }
+    }
+
+    function renderIfaces(ifaces) {
+      $("ifaces").innerHTML = (ifaces || []).filter((i) => i.name !== "lo").map((i) =>
+        '<div class="iface-row"><span>' + esc(i.name) + ' <span class="tag">' + esc(i.role) + '</span></span><span>' + fmtBps((i.rx_bps || 0) + (i.tx_bps || 0)) + "</span></div>"
+      ).join("") || '<div class="empty">无网卡</div>';
+    }
+
+    function connHost(c) {
+      return c.host || (c.dst ? c.dst + (c.dport ? ":" + c.dport : "") : "—");
+    }
+    function groupValue(c, key) {
+      if (key === "host") return connHost(c);
+      if (key === "src") return c.src || "—";
+      if (key === "dst") return c.dst || "—";
+      return c[key] || "—";
+    }
+    function connRowHtml(c) {
+      const mark = c.fake_ip ? ' <span class="tag fake">Fake-IP</span>' : "";
+      const chain = c.chains && !c.chains.startsWith("DIRECT") ? '<span class="tag proxy">' + esc(c.chains) + "</span>" : esc(c.chains || "—");
+      return "<tr><td class='host'>" + esc(connHost(c)) + mark + "</td><td>" + esc(c.proto) + "</td><td class='mono'>" + esc(c.src + (c.sport ? ":" + c.sport : "")) + "</td><td class='mono'>" + esc((c.dst || "") + (c.dport ? ":" + c.dport : "")) + "</td><td>" + esc(c.rule || "—") + "</td><td>" + chain + "</td><td class='down'>" + fmtBytes(c.download) + "</td><td class='up'>" + fmtBytes(c.upload) + "</td></tr>";
+    }
+    function sortConns(rows) {
+      rows.sort((a, b) => {
+        const av = a[sortKey], bv = b[sortKey];
+        const cmp = (typeof av === "number") ? av - bv : String(av).localeCompare(String(bv), "zh");
+        return sortDesc ? -cmp : cmp;
+      });
+      return rows;
+    }
+    function renderConns() {
+      const q = $("filter").value.trim().toLowerCase();
+      const src = $("src-filter").value;
+      let rows = lastConns.filter((c) => {
+        if (onlyFake && !c.fake_ip) return false;
+        if (src && c.src !== src) return false;
+        if (!q) return true;
+        return (c.host + " " + c.src + " " + c.dst + " " + c.rule + " " + c.chains + " " + c.proto).toLowerCase().includes(q);
+      });
+      document.querySelectorAll("#page-connections th[data-group]").forEach((th) => {
+        th.classList.toggle("is-group", th.dataset.group === groupKey);
+      });
+      const clearBtn = $("clear-group");
+      if (clearBtn) {
+        clearBtn.hidden = !groupKey;
+        clearBtn.textContent = groupKey ? "取消分组" : "取消分组";
+      }
+      if (!rows.length) {
+        $("conn-meta").textContent = "0 / " + lastConns.length;
+        $("conn-body").innerHTML = '<tr><td colspan="8" class="empty">没有匹配的连接</td></tr>';
+        return;
+      }
+      sortConns(rows);
+      if (!groupKey) {
+        $("conn-meta").textContent = rows.length + " / " + lastConns.length;
+        $("conn-body").innerHTML = rows.slice(0, 250).map(connRowHtml).join("");
+        return;
+      }
+      const buckets = new Map();
+      rows.forEach((c) => {
+        const k = groupValue(c, groupKey);
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(c);
+      });
+      const groups = [...buckets.entries()].sort((a, b) => b[1].length - a[1].length);
+      $("conn-meta").textContent = groups.length + " 组 · " + rows.length + " / " + lastConns.length;
+      let html = "";
+      let dataShown = 0;
+      groups.forEach(([label, items]) => {
+        const closed = !!collapsedGroups[label];
+        const dl = items.reduce((n, c) => n + (c.download || 0), 0);
+        const ul = items.reduce((n, c) => n + (c.upload || 0), 0);
+        html += '<tr class="group-row" data-group="' + esc(label) + '"><td colspan="6"><span class="chev' + (closed ? " is-closed" : "") + '">▾</span> ' + esc(label) + ' <span class="tag">' + items.length + "</span></td><td class='down'>" + fmtBytes(dl) + "</td><td class='up'>" + fmtBytes(ul) + "</td></tr>";
+        if (closed) return;
+        items.forEach((c) => {
+          if (dataShown >= 400) return;
+          html += connRowHtml(c);
+          dataShown++;
+        });
+      });
+      $("conn-body").innerHTML = html;
+    }
+
+    async function tickStatus() {
+      try {
+        const s = await api("status");
+        $("dot").classList.add("on");
+        $("endpoint").textContent = (s.clash_api && s.clash_api.found) ? s.clash_api.url : "观察模式";
+        renderIfaces(s.ifaces || []);
+        const hijack = s.dns_hijack || {};
+        $("ov-dns").textContent = hijack.detected ? "已劫持" : "未发现";
+        $("ov-dns").style.color = hijack.detected ? "var(--ok)" : "var(--warn)";
+        const proxy = (s.ifaces || []).filter((i) => i.role === "proxy");
+        const down = proxy.reduce((n, i) => n + (i.rx_bps || 0), 0);
+        const up = proxy.reduce((n, i) => n + (i.tx_bps || 0), 0);
+        $("up-rate").textContent = "↑ " + fmtBps(up);
+        $("down-rate").textContent = "↓ " + fmtBps(down);
+        $("ov-up").textContent = fmtBps(up);
+        $("ov-down").textContent = fmtBps(down);
+        const now = Date.now();
+        spark.push({ t: now, up, down });
+        pruneSpark(now);
+        if (hoverIdx >= spark.length) hoverIdx = spark.length - 1;
+        renderSpark();
+      } catch (e) {
+        $("dot").classList.remove("on");
+        $("endpoint").textContent = "读不到 API";
+      }
+    }
+
+    async function tickConns() {
+      try {
+        const c = await api("connections");
+        lastConns = (c.connections || []).map(normalizeConn);
+        $("ov-conns").textContent = String(lastConns.length);
+        $("ov-up-total").textContent = fmtBytes(c.uploadTotal || lastConns.reduce((n, x) => n + x.upload, 0));
+        $("ov-down-total").textContent = fmtBytes(c.downloadTotal || lastConns.reduce((n, x) => n + x.download, 0));
+        const ips = [...new Set(lastConns.map((x) => x.src).filter(Boolean))].sort();
+        const cur = $("src-filter").value;
+        $("src-filter").innerHTML = '<option value="">全部来源</option>' + ips.map((ip) => "<option" + (ip === cur ? " selected" : "") + ">" + esc(ip) + "</option>").join("");
+        renderConns();
+      } catch (_) {}
+    }
+
+    function renderRules() {
+      const q = $("rule-filter").value.trim().toLowerCase();
+      const typ = $("rule-type").value;
+      const rows = lastRules.filter((x) => {
+        if (typ && x.type !== typ) return false;
+        if (!q) return true;
+        return (x.type + " " + (x.payload || "") + " " + (x.proxy || "")).toLowerCase().includes(q);
+      });
+      $("rule-meta").textContent = rows.length + " / " + lastRules.length;
+      const shown = rows.slice(0, 500);
+      if (!shown.length) {
+        $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">没有匹配的规则</td></tr>';
+        return;
+      }
+      $("rules-body").innerHTML = shown.map((x) =>
+        "<tr><td>" + esc(x.type) + "</td><td class='mono'>" + esc(x.payload || "") + "</td><td>" + esc(x.proxy || "") + "</td></tr>"
+      ).join("");
+    }
+
+    async function loadRules() {
+      try {
+        const r = await api("rules");
+        lastRules = r.rules || [];
+        const types = [...new Set(lastRules.map((x) => x.type).filter(Boolean))].sort();
+        const cur = $("rule-type").value;
+        $("rule-type").innerHTML = '<option value="">全部类型</option>' + types.map((t) =>
+          "<option" + (t === cur ? " selected" : "") + ">" + esc(t) + "</option>"
+        ).join("");
+        renderRules();
+      } catch (e) {
+        lastRules = [];
+        $("rule-meta").textContent = "";
+        $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">无法读取规则</td></tr>';
+      }
+    }
+
+    async function loadProxies() {
+      try {
+        const r = await api("proxies");
+        const all = r.proxies || {};
+        const groups = Object.values(all).filter((p) => ["Selector", "URLTest", "Fallback", "LoadBalance", "Relay"].includes(p.type));
+        if (!groups.length) { $("proxy-groups").innerHTML = '<div class="empty">没有代理组</div>'; return; }
+        $("proxy-groups").innerHTML = groups.map((g) => {
+          const now = g.now || "";
+          const items = (g.all || []).slice(0, 24).map((n) => '<div class="proxy-row"><span' + (n === now ? ' class="now"' : "") + ">" + esc(n) + "</span>" + (n === now ? '<span class="tag proxy">当前</span>' : "") + "</div>").join("");
+          return '<div class="card"><h2>' + esc(g.name) + " · " + esc(g.type) + "</h2>" + items + "</div>";
+        }).join("");
+      } catch (_) {
+        $("proxy-groups").innerHTML = '<div class="empty">无法读取代理组</div>';
+      }
+    }
+
+    $("rule-filter").addEventListener("input", renderRules);
+    $("rule-type").addEventListener("change", renderRules);
+    $("filter").addEventListener("input", renderConns);
+    $("src-filter").addEventListener("change", renderConns);
+    $("only-fake").addEventListener("click", () => {
+      onlyFake = !onlyFake;
+      $("only-fake").textContent = onlyFake ? "显示全部" : "只看 Fake-IP";
+      renderConns();
+    });
+    document.querySelectorAll("#page-connections th[data-group]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.group;
+        if (groupKey === key) { groupKey = ""; collapsedGroups = {}; }
+        else { groupKey = key; collapsedGroups = {}; }
+        renderConns();
+      });
+    });
+    document.querySelectorAll("#page-connections th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (sortKey === key) sortDesc = !sortDesc; else { sortKey = key; sortDesc = true; }
+        renderConns();
+      });
+    });
+    $("conn-body").addEventListener("click", (ev) => {
+      const tr = ev.target.closest("tr.group-row");
+      if (!tr) return;
+      const k = tr.getAttribute("data-group");
+      collapsedGroups[k] = !collapsedGroups[k];
+      renderConns();
+    });
+    $("clear-group").addEventListener("click", () => {
+      groupKey = "";
+      collapsedGroups = {};
+      renderConns();
+    });
+    $("lookup-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const domain = $("domain").value.trim();
+      if (!domain) return;
+      $("lookup-out").innerHTML = '<div class="verdict">查询中…</div>';
+      try {
+        const r = await api("lookup", { domain });
+        if (!r.ok) { $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>失败</b>' + esc(r.error || "") + "</div>"; return; }
+        const chips = (arr) => (arr || []).map((a) => '<span class="chip' + (/^198\.1[89]\./.test(a) ? " fake" : "") + '">' + esc(a) + "</span>").join("") || '<span class="chip">无记录</span>';
+        const title = { "fake-ip": "已被 Fake-IP 接管", "firewall-hijack": "防火墙劫持了全部 DNS", "split-dns": "DNS 被改写", "real-ip": "返回真实 IP", "no-answer": "没有解析结果" }[r.verdict] || r.verdict;
+        $("lookup-out").innerHTML = '<div class="verdict v-' + r.verdict + '"><b>' + title + "</b>" + esc(r.explain) +
+          '<div class="hint" style="margin-top:8px">127.0.0.1</div><div class="addrs">' + chips(r.local && r.local.addrs) + "</div>" +
+          '<div class="hint" style="margin-top:8px">223.5.5.5</div><div class="addrs">' + chips(r.public && r.public.addrs) + "</div></div>";
+      } catch (e) {
+        $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>查询失败</b>' + esc(e.message) + "</div>";
+      }
+    });
+
+    showPage((location.hash || "#overview").slice(1));
+    tickStatus(); tickConns();
+    setInterval(tickStatus, 2000);
+    setInterval(tickConns, 3000);
+  </script>
+</body>
+</html>
