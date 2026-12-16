@@ -2,9 +2,9 @@
 # MESL 观察面板 — OpenWrt 一键安装 / 更新
 #
 # 在路由器 SSH（root）执行：
-#   wget -qO- https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh | sh
+#   wget -O /tmp/mesl-dash-install.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh && sh /tmp/mesl-dash-install.sh
 # 或：
-#   uclient-fetch -qO- https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh | sh
+#   uclient-fetch -O /tmp/mesl-dash-install.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh && sh /tmp/mesl-dash-install.sh
 #
 # 本地已有仓库时：
 #   sh install.sh

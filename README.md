@@ -16,13 +16,13 @@
 用 SSH 登录路由器（root），执行：
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh | sh
+wget -O /tmp/mesl-dash-install.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh && sh /tmp/mesl-dash-install.sh
 ```
 
 没有 `wget` 时：
 
 ```sh
-uclient-fetch -qO- https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh | sh
+uclient-fetch -O /tmp/mesl-dash-install.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/install.sh && sh /tmp/mesl-dash-install.sh
 ```
 
 访问 GitHub 报证书错误时，先装证书再装面板：
