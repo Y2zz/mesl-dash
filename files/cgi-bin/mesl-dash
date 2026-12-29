@@ -1,9 +1,22 @@
 #!/bin/sh
-# MESL observation API for OpenWrt. Read-only: interfaces, conntrack, DNS hijack, lookup.
-# BusyBox ash. No Clash/Mihomo API required.
+# MESL observation API for OpenWrt (BusyBox ash).
+# Read-only against router & MESL config. Caches slow system probes in /tmp/mesl-dash.
 
 export LC_ALL=C
-STATE_FILE=/tmp/mesl-dash.ifstate
+
+STATE_DIR="${MESL_DASH_DIR:-/tmp/mesl-dash}"
+DATA_DIR="${MESL_DATA_DIR:-/etc/mesl-dash/data}"
+RETENTION_DAYS="${MESL_RETENTION_DAYS:-90}"
+RUNTIME_YAML="${MESL_RUNTIME_YAML:-/dev/shm/mesl-0/runtime.yaml}"
+SECRET_FILE="${MESL_SECRET_FILE:-/etc/mesl/controller_secret}"
+STATS_FILE="$STATE_DIR/stats.json"
+RESET_FLAG="$STATE_DIR/reset.flag"
+PID_FILE="$STATE_DIR/collector.pid"
+SYS_CACHE="$STATE_DIR/sys.cache"
+HTTP_CACHE="$STATE_DIR/http_client"
+SYS_CACHE_TTL=25
+
+mkdir -p "$STATE_DIR" 2>/dev/null || true
 
 echo "Content-Type: application/json; charset=utf-8"
 echo "Cache-Control: no-store"
@@ -20,34 +33,28 @@ json_escape() {
 	}'
 }
 
-qs=${QUERY_STRING:-}
-action=status
-domain=
-
-IFS='&'
-for pair in $qs; do
-	key=${pair%%=*}
-	val=${pair#*=}
-	case "$key" in
-		action) action=$val ;;
-		domain) domain=$val ;;
-	esac
-done
-unset IFS
-
+# Pure awk URL decode (no per-char subshell fork)
 urldecode() {
-	printf '%s' "$1" | sed 's/+/ /g' | awk '
-		BEGIN { ORS="" }
+	printf '%s' "$1" | awk '
+		BEGIN {
+			ORS = ""
+			hex = "0123456789ABCDEF"
+			for (i = 0; i < 16; i++) {
+				h[substr(hex, i + 1, 1)] = i
+				h[tolower(substr(hex, i + 1, 1))] = i
+			}
+		}
 		{
-			for (i = 1; i <= length($0); i++) {
-				c = substr($0, i, 1)
-				if (c == "%") {
-					h = substr($0, i+1, 2)
-					if (h ~ /^[0-9A-Fa-f][0-9A-Fa-f]$/) {
-						cmd = "printf %b \"\\x" h "\""
-						cmd | getline ch
-						close(cmd)
-						printf "%s", ch
+			s = $0
+			gsub(/\+/, " ", s)
+			len = length(s)
+			for (i = 1; i <= len; i++) {
+				c = substr(s, i, 1)
+				if (c == "%" && i + 2 <= len) {
+					c1 = substr(s, i + 1, 1)
+					c2 = substr(s, i + 2, 1)
+					if ((c1 in h) && (c2 in h)) {
+						printf "%c", h[c1] * 16 + h[c2]
 						i += 2
 						continue
 					}
@@ -57,58 +64,152 @@ urldecode() {
 		}'
 }
 
+qs=${QUERY_STRING:-}
+action=status
+domain=
+refresh=0
+range=today
+day=
+scope=today
+
+IFS='&'
+for pair in $qs; do
+	key=${pair%%=*}
+	val=${pair#*=}
+	case "$key" in
+		action) action=$val ;;
+		domain) domain=$val ;;
+		refresh) refresh=$val ;;
+		range) range=$val ;;
+		day) day=$val ;;
+		scope) scope=$val ;;
+	esac
+done
+unset IFS
+
 domain=$(urldecode "$domain")
 action=$(printf '%s' "$action" | tr -cd 'a-z_')
+refresh=$(printf '%s' "$refresh" | tr -cd '0-9')
+range=$(printf '%s' "$range" | tr -cd 'a-z0-9')
+day=$(printf '%s' "$day" | tr -cd '0-9-')
+scope=$(printf '%s' "$scope" | tr -cd 'a-z')
 
-is_fake_ip() {
-	ip=$1
-	case "$ip" in
-		198.18.*|198.19.*) return 0 ;;
-	esac
-	return 1
-}
-
-is_lan_ip() {
-	ip=$1
-	case "$ip" in
-		127.*|10.*|192.168.*|169.254.*) return 0 ;;
-		172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) return 0 ;;
-		100.6[4-9].*|100.[7-9][0-9].*|100.1[0-2][0-9].*) return 0 ;;
-	esac
-	return 1
-}
-
-iface_role() {
-	n=$1
-	case "$n" in
-		br-lan|lan*|eth0.1) echo lan ;;
-		wan*|pppoe*|eth0|eth1|usb*|wwan*|sta*) echo wan ;;
-		tun*|utun*|Meta*|mihomo*|clash*|nikki*|mesl*|sing*|xray*|v2ray*|wg0) echo proxy ;;
-		lo|docker*|veth*|br-*) echo other ;;
-		*) echo other ;;
-	esac
-}
+# ---------------------------------------------------------------------------
+# Mihomo API client (auto-selects fastest working local HTTP tool)
+# ---------------------------------------------------------------------------
 
 mihomo_port() {
-	p=$(awk -F: '/^external-controller:/ {
-		gsub(/ /, "", $3)
-		if ($3+0>0) { print $3+0; exit }
-	}' /dev/shm/mesl-0/runtime.yaml 2>/dev/null)
+	if [ -n "${MESL_MIHOMO_PORT:-}" ]; then
+		echo "$MESL_MIHOMO_PORT"
+		return
+	fi
+	p=$(awk '
+		/^[[:space:]]*external-controller[[:space:]]*:/ {
+			line = $0
+			sub(/^[^:]*:[[:space:]]*/, "", line)
+			gsub(/["'\''[:space:]]/, "", line)
+			n = split(line, a, ":")
+			port = a[n] + 0
+			if (port > 0 && port <= 65535) { print port; exit }
+		}
+	' "$RUNTIME_YAML" 2>/dev/null)
 	[ -n "$p" ] && echo "$p" || echo 9688
+}
+
+mihomo_secret() {
+	[ -r "$SECRET_FILE" ] && tr -d '\r\n' < "$SECRET_FILE" 2>/dev/null
+}
+
+http_client() {
+	if [ -r "$HTTP_CACHE" ]; then
+		c=$(cat "$HTTP_CACHE" 2>/dev/null)
+		[ -n "$c" ] && { echo "$c"; return; }
+	fi
+	if command -v curl >/dev/null 2>&1; then
+		c=curl
+	elif command -v wget >/dev/null 2>&1 && wget --help 2>&1 | grep -q -- '--header'; then
+		c=wget_hdr
+	elif command -v nc >/dev/null 2>&1; then
+		c=nc
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		c=uclient
+	else
+		c=wget
+	fi
+	printf '%s\n' "$c" > "$HTTP_CACHE.$$" 2>/dev/null && mv "$HTTP_CACHE.$$" "$HTTP_CACHE" 2>/dev/null || true
+	echo "$c"
 }
 
 mihomo_get() {
 	path=$1
 	port=$(mihomo_port)
+	sec=$(mihomo_secret)
 	url="http://127.0.0.1:${port}${path}"
-	sec=""
-	[ -r /etc/mesl/controller_secret ] && sec=$(cat /etc/mesl/controller_secret)
-	if [ -n "$sec" ]; then
-		wget -q -T 2 -O - --header="Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
-		uclient-fetch -q -T 2 -O - -H "Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
+	cli=$(http_client)
+
+	case "$cli" in
+		curl)
+			if [ -n "$sec" ]; then
+				curl -fsS --connect-timeout 2 --max-time 3 -H "Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
+			else
+				curl -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null && return 0
+			fi
+			;;
+		wget_hdr)
+			if [ -n "$sec" ]; then
+				wget -q -T 2 -O - --header="Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
+			else
+				wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+			fi
+			;;
+		nc)
+			out=$(
+				if [ -n "$sec" ]; then
+					printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' "$path" "$port" "$sec"
+				else
+					printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' "$path" "$port"
+				fi | nc 127.0.0.1 "$port" 2>/dev/null
+			)
+			case "$out" in
+				HTTP/1.*\ 200*)
+					printf '%s' "$out" | awk 'body { print; next } /^\r?$/ { body=1 }'
+					return 0
+					;;
+			esac
+			;;
+		uclient)
+			[ -z "$sec" ] && uclient-fetch -q -T 2 -O - "$url" 2>/dev/null && return 0
+			;;
+		*)
+			[ -z "$sec" ] && wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+			;;
+	esac
+
+	# Secondary authenticated fallback via nc
+	if [ -n "$sec" ] && [ "$cli" != "nc" ] && command -v nc >/dev/null 2>&1; then
+		out=$(printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' "$path" "$port" "$sec" \
+			| nc 127.0.0.1 "$port" 2>/dev/null)
+		case "$out" in
+			HTTP/1.*\ 200*)
+				printf '%s' "$out" | awk 'body { print; next } /^\r?$/ { body=1 }'
+				return 0
+				;;
+		esac
 	fi
-	wget -q -T 1 -O - "$url" 2>/dev/null
+
+	# Unauthenticated fallback
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 2 -O - "$url" 2>/dev/null && return 0
+	fi
+	if command -v wget >/dev/null 2>&1; then
+		wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+	fi
+	return 1
 }
+
+# ---------------------------------------------------------------------------
+# Slow probes (cached in /tmp/mesl-dash/sys.cache for SYS_CACHE_TTL seconds)
+# ---------------------------------------------------------------------------
 
 probe_clash_api() {
 	found=false
@@ -119,7 +220,7 @@ probe_clash_api() {
 		*version*|*premium*|*meta*|*mihomo*)
 			found=true
 			url="http://127.0.0.1:$(mihomo_port)"
-			ver=$(printf '%s' "$body" | tr -d '\n')
+			ver=$(printf '%s' "$body" | tr -d '\r\n')
 			;;
 	esac
 	printf '{"found":%s,"url":"%s","version":"%s","local_only":true}' \
@@ -129,7 +230,7 @@ probe_clash_api() {
 collect_processes() {
 	ps w 2>/dev/null | awk '
 		BEGIN { ORS=""; first=1 }
-		$0 ~ /\/usr\/bin\/mesl-cli|\/tmp\/mesl-core\/mihomo|mesl-cli daemon/ && $0 !~ /mesl-dash|awk/ {
+		$0 ~ /\/usr\/bin\/mesl-cli|\/tmp\/mesl-core\/mihomo|mesl-cli daemon|mesl-dash-collector|collector\.uc/ && $0 !~ /awk|cgi-bin\/mesl-dash/ {
 			line=$0
 			gsub(/\\/, "\\\\", line)
 			gsub(/"/, "\\\"", line)
@@ -149,24 +250,25 @@ dns_hijack_json() {
 
 	if command -v nft >/dev/null 2>&1; then
 		nft_out=$(nft list ruleset 2>/dev/null)
-		if printf '%s' "$nft_out" | grep -qE 'dport \{ 53 \}|dport 53'; then
-			if printf '%s' "$nft_out" | grep -E 'dport \{ 53 \}|dport 53' | grep -qE 'redirect|tproxy|dnat|DNAT'; then
-				detected=true
-				src=nft
-				eval $(printf '%s' "$nft_out" | awk '
-					/dport \{ 53 \}|dport 53/ { hit=1 }
-					hit && /counter/ {
-						for (i=1;i<=NF;i++) {
-							if ($i=="packets") p=$(i+1)
-							if ($i=="bytes") b=$(i+1)
-						}
-						print "packets=" p+0
-						print "bytes=" b+0
-						exit
+		if printf '%s' "$nft_out" | grep -E 'dport \{ 53 \}|dport 53' | grep -qE 'redirect|tproxy|dnat|DNAT'; then
+			detected=true
+			src=nft
+			counts=$(printf '%s' "$nft_out" | awk '
+				/dport \{ 53 \}|dport 53/ { hit=1 }
+				hit && /counter/ {
+					p=0; b=0
+					for (i=1;i<=NF;i++) {
+						if ($i=="packets") p=$(i+1)+0
+						if ($i=="bytes") b=$(i+1)+0
 					}
-				')
-				detail=$(printf '%s' "$nft_out" | grep -E 'dport \{ 53 \}|dport 53' | head -n 3 | tr '\n' ';')
-			fi
+					printf "%.0f %.0f", p, b
+					exit
+				}
+			')
+			set -- $counts
+			packets=${1:-0}
+			bytes=${2:-0}
+			detail=$(printf '%s' "$nft_out" | grep -E 'dport \{ 53 \}|dport 53' | head -n 3 | tr '\n' ';')
 		fi
 	fi
 
@@ -175,14 +277,53 @@ dns_hijack_json() {
 		if printf '%s' "$ipt" | grep -q 'dpt:53'; then
 			detected=true
 			src=iptables
-			packets=$(printf '%s' "$ipt" | awk '/dpt:53/ { print $1; exit }')
-			bytes=$(printf '%s' "$ipt" | awk '/dpt:53/ { print $2; exit }')
+			counts=$(printf '%s' "$ipt" | awk '/dpt:53/ { printf "%.0f %.0f", $1+0, $2+0; exit }')
+			set -- $counts
+			packets=${1:-0}
+			bytes=${2:-0}
 			detail=$(printf '%s' "$ipt" | grep 'dpt:53' | head -n 2 | tr '\n' ';')
 		fi
 	fi
 
 	printf '{"detected":%s,"source":"%s","packets":%s,"bytes":%s,"detail":"%s"}' \
 		"$detected" "$src" "${packets:-0}" "${bytes:-0}" "$(json_escape "$detail")"
+}
+
+# Build or reuse cached slow system metadata
+get_sys_cache() {
+	now=$1
+	force=$2
+	if [ "$force" != "1" ] && [ -r "$SYS_CACHE" ]; then
+		ts=$(awk 'NR==1 { print $1+0; exit }' "$SYS_CACHE" 2>/dev/null)
+		if [ -n "$ts" ] && [ $((now - ts)) -lt "$SYS_CACHE_TTL" ] && [ $((now - ts)) -ge 0 ]; then
+			return 0
+		fi
+	fi
+
+	wan_if=$(ip route 2>/dev/null | awk '/^default/ { print $5; exit }')
+	dns_j=$(dns_hijack_json)
+	clash_j=$(probe_clash_api)
+	procs_j=$(collect_processes)
+
+	tmp="$SYS_CACHE.$$"
+	{
+		printf '%s\n' "$now"
+		printf '%s\n' "$wan_if"
+		printf '%s\n' "$dns_j"
+		printf '%s\n' "$clash_j"
+		printf '%s\n' "$procs_j"
+	} > "$tmp" 2>/dev/null && mv "$tmp" "$SYS_CACHE" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# Fast hot-path endpoints
+# ---------------------------------------------------------------------------
+
+now_ms() {
+	if [ -r /proc/uptime ]; then
+		awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime 2>/dev/null && return
+	fi
+	printf '%s000' "$(date +%s 2>/dev/null || echo 0)"
 }
 
 iface_role_of() {
@@ -192,57 +333,45 @@ iface_role_of() {
 	case "$n" in
 		br-lan|lan*) echo lan ;;
 		wan*|pppoe*|wwan*|sta*) echo wan ;;
-		tun*|utun*|Meta|mihomo*|clash*|nikki*|mesl*|sing*|xray*|v2ray*) echo proxy ;;
+		tun*|utun*|Meta*|mihomo*|clash*|nikki*|mesl*|sing*|xray*|v2ray*|wg*) echo proxy ;;
 		lo|docker*|veth*|br-*) echo other ;;
 		*) echo other ;;
 	esac
 }
 
+# Pure read-only interface byte counters (no shared /tmp write contention; browser computes rates)
 ifaces_json() {
-	now=$(date +%s 2>/dev/null || echo 0)
-	wan_if=$(ip route 2>/dev/null | awk '/^default/ { print $5; exit }')
-	dt=1
-	if [ -f "$STATE_FILE" ]; then
-		prev_ts=$(awk 'NR==1 { print $1; exit }' "$STATE_FILE")
-		if [ -n "$prev_ts" ] && [ "$prev_ts" -gt 0 ] 2>/dev/null; then
-			dt=$((now - prev_ts))
-			[ "$dt" -lt 1 ] && dt=1
-		fi
-	fi
-	tmp=/tmp/mesl-dash.ifstate.new
-	: > "$tmp"
+	wan_if=$1
 	comma=""
 	for n in /sys/class/net/*; do
 		name=${n##*/}
 		[ -f "$n/statistics/rx_bytes" ] || continue
 		rx=$(cat "$n/statistics/rx_bytes" 2>/dev/null) || continue
 		tx=$(cat "$n/statistics/tx_bytes" 2>/dev/null) || tx=0
-		rxb=0
-		txb=0
-		if [ -f "$STATE_FILE" ]; then
-			set -- $(awk -v n="$name" '$2==n { print $3, $4; exit }' "$STATE_FILE")
-			prx=$1
-			ptx=$2
-			if [ -n "$prx" ]; then
-				rxd=$((rx - prx))
-				txd=$((tx - ptx))
-				[ "$rxd" -lt 0 ] && rxd=0
-				[ "$txd" -lt 0 ] && txd=0
-				rxb=$((rxd / dt))
-				txb=$((txd / dt))
-			fi
-		fi
 		role=$(iface_role_of "$name" "$wan_if")
-		printf '%s{"name":"%s","role":"%s","rx":%s,"tx":%s,"rx_bps":%s,"tx_bps":%s}' \
-			"$comma" "$name" "$role" "$rx" "$tx" "$rxb" "$txb"
+		printf '%s{"name":"%s","role":"%s","rx":%s,"tx":%s}' \
+			"$comma" "$(json_escape "$name")" "$role" "$rx" "$tx"
 		comma=","
-		printf '%s %s %s %s\n' "$now" "$name" "$rx" "$tx" >> "$tmp"
 	done
-	mv "$tmp" "$STATE_FILE"
+}
+
+collector_status_json() {
+	running=false
+	pid=0
+	if [ -r "$PID_FILE" ]; then
+		p=$(cat "$PID_FILE" 2>/dev/null)
+		if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+			running=true
+			pid=$p
+		fi
+	fi
+	has_stats=false
+	[ -s "$STATS_FILE" ] && has_stats=true
+	printf '{"running":%s,"pid":%s,"has_stats":%s}' "$running" "$pid" "$has_stats"
 }
 
 connections_json() {
-	limit=${1:-180}
+	limit=${1:-200}
 	mi=$(mihomo_get /connections)
 	case "$mi" in
 		*\"connections\"*)
@@ -252,10 +381,10 @@ connections_json() {
 	esac
 	file=/proc/net/nf_conntrack
 	[ -r "$file" ] || file=/proc/net/ip_conntrack
-	[ -r "$file" ] || { echo '{"connections":[],"total":0,"fakeip":0}'; return; }
+	[ -r "$file" ] || { echo '{"connections":[],"total":0,"fakeip":0,"source":"conntrack"}'; return; }
 
 	awk -v limit="$limit" '
-		function is_fake(ip) { return (ip ~ /^198\.18\./ || ip ~ /^198\.19\./) }
+		function is_fake(ip) { return (ip ~ /^198\.1[89]\./) }
 		function is_lan(ip) {
 			return (ip ~ /^127\./ || ip ~ /^10\./ || ip ~ /^192\.168\./ || ip ~ /^169\.254\./ \
 				|| ip ~ /^172\.(1[6-9]|2[0-9]|3[0-1])\./ || ip ~ /^100\.(6[4-9]|[7-9][0-9]|1[0-2][0-9])\./)
@@ -267,8 +396,8 @@ connections_json() {
 		{
 			proto=""; state=""
 			src=""; dst=""; sport=""; dport=""
-			bytes=0; packets=0
-			orig_src=1
+			up_bytes=0; down_bytes=0; packets=0
+			orig_src=1; got_src=0; byte_idx=0
 			for (i=1;i<=NF;i++) {
 				if ($i=="tcp" || $i=="udp" || $i=="icmp") proto=$i
 				if ($i=="ESTABLISHED" || $i=="TIME_WAIT" || $i=="SYN_SENT" || $i=="SYN_RECV" || $i=="FIN_WAIT" || $i=="CLOSE_WAIT" || $i=="LAST_ACK" || $i=="CLOSE") state=$i
@@ -276,26 +405,32 @@ connections_json() {
 				else if ($i ~ /^dst=/ && orig_src && got_src) { dst=substr($i,5) }
 				else if ($i ~ /^sport=/ && orig_src && sport=="") sport=substr($i,7)
 				else if ($i ~ /^dport=/ && orig_src && dport=="") { dport=substr($i,7); orig_src=0 }
-				else if ($i ~ /^bytes=/ && bytes==0) bytes=substr($i,7)+0
-				else if ($i ~ /^packets=/ && packets==0) packets=substr($i,9)+0
+				else if ($i ~ /^bytes=/) {
+					v = substr($i,7)+0
+					if (byte_idx==0) up_bytes=v
+					else if (byte_idx==1) down_bytes=v
+					byte_idx++
+				}
+				else if ($i ~ /^packets=/) packets += substr($i,9)+0
 			}
 			if (proto=="" || src=="" || dst=="") next
 			if (is_noise(dst) || is_noise(src)) next
 			fake = is_fake(dst) ? 1 : 0
-			# LAN to LAN (not fake-ip): skip
 			if (!fake && is_lan(src) && is_lan(dst)) next
 			if (!fake && !is_lan(src) && !is_lan(dst)) next
 			total++
 			if (fake) fake_n++
+			up_total += up_bytes; down_total += down_bytes
 			if (n >= limit && !fake) next
-			row = sprintf("{\"proto\":\"%s\",\"state\":\"%s\",\"src\":\"%s\",\"sport\":\"%s\",\"dst\":\"%s\",\"dport\":\"%s\",\"fake_ip\":%s,\"bytes\":%s,\"packets\":%s}", \
-				proto, state, src, sport, dst, dport, fake?"true":"false", bytes, packets)
+			cid = proto ":" src ":" sport ">" dst ":" dport
+			row = sprintf("{\"id\":\"%s\",\"proto\":\"%s\",\"state\":\"%s\",\"src\":\"%s\",\"sport\":\"%s\",\"dst\":\"%s\",\"dport\":\"%s\",\"fake_ip\":%s,\"upload\":%.0f,\"download\":%.0f,\"packets\":%.0f,\"chains\":[\"%s\"],\"rule\":\"%s\"}", \
+				cid, proto, state, src, sport, dst, dport, fake?"true":"false", up_bytes, down_bytes, packets, fake?"Fake-IP":"DIRECT", fake?"Fake-IP":"Conntrack")
 			if (fake) fakes = fakes row "\n"
 			else normals = normals row "\n"
 			n++
 		}
 		END {
-			printf "{\"total\":%d,\"fakeip\":%d,\"connections\":[", total+0, fake_n+0
+			printf "{\"source\":\"conntrack\",\"total\":%d,\"fakeip\":%d,\"uploadTotal\":%.0f,\"downloadTotal\":%.0f,\"connections\":[", total+0, fake_n+0, up_total+0, down_total+0
 			c=0
 			n1=split(fakes, a, "\n")
 			n2=split(normals, b, "\n")
@@ -309,8 +444,7 @@ connections_json() {
 nslookup_addrs() {
 	target=$1
 	server=$2
-	out=$(nslookup "$target" "$server" 2>/dev/null)
-	printf '%s' "$out" | awk -v server="$server" '
+	nslookup "$target" "$server" 2>/dev/null | awk -v server="$server" '
 		BEGIN { ORS="" }
 		/Address/ {
 			for (i=1;i<=NF;i++) {
@@ -323,7 +457,6 @@ nslookup_addrs() {
 					if (seen[ip]++) next
 					if (c++) printf ","
 					printf "\"%s\"", ip
-					if (ip ~ /^198\.18\./ || ip ~ /^198\.19\./) fake=1
 				} else if (ip ~ /^[0-9A-Fa-f:]+$/ && ip ~ /:/) {
 					if (seen[ip]++) next
 					if (c++) printf ","
@@ -331,14 +464,17 @@ nslookup_addrs() {
 				}
 			}
 		}
-		END { }
 	'
-	# second channel: fake flag via temp — handled by caller scanning addrs
-	printf '%s' "$out" >/tmp/mesl-dash.ns.$server 2>/dev/null
 }
 
 lookup_json() {
-	if ! printf '%s' "$domain" | grep -qE '^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$'; then
+	# Strict single-line validation: reject newlines/whitespace/control chars
+	valid=$(printf '%s' "$domain" | awk '
+		BEGIN { ok = 0; lines = 0 }
+		{ lines++; if (lines == 1 && $0 ~ /^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/) ok = 1; else ok = 0 }
+		END { print (lines == 1 && ok) ? 1 : 0 }
+	')
+	if [ "$valid" != "1" ]; then
 		echo '{"ok":false,"error":"域名不合法"}'
 		return
 	fi
@@ -375,50 +511,285 @@ lookup_json() {
 		"$verdict" "$(json_escape "$explain")"
 }
 
+stats_range_ucode() {
+	MESL_Q_RANGE="$range" \
+	MESL_Q_DAY="$day" \
+	MESL_DASH_DIR="$STATE_DIR" \
+	MESL_DATA_DIR="$DATA_DIR" \
+	MESL_RETENTION_DAYS="$RETENTION_DAYS" \
+	ucode -e '
+import { readfile, lsdir } from "fs";
+
+const STATE_DIR = getenv("MESL_DASH_DIR") || "/tmp/mesl-dash";
+const DAYS_DIR = (getenv("MESL_DATA_DIR") || "/etc/mesl-dash/data") + "/days";
+const RETENTION = +(getenv("MESL_RETENTION_DAYS") || 90);
+const Q_RANGE = getenv("MESL_Q_RANGE") || "today";
+const Q_DAY = getenv("MESL_Q_DAY") || "";
+
+function fmt_date(ts) {
+	let lt = localtime(ts);
+	return sprintf("%04d-%02d-%02d", lt.year, lt.mon, lt.mday);
+}
+function load_json(p) {
+	let raw = readfile(p);
+	if (!raw) return null;
+	try { return json(raw); } catch (e) { return null; }
+}
+
+let now = time();
+let today = fmt_date(now);
+let live = load_json(STATE_DIR + "/stats.json");
+let live_date = (live && live.date) ? live.date : today;
+
+// Discover all persisted days + live day
+let all_days = {};
+for (let name in (lsdir(DAYS_DIR) || [])) {
+	let m = match(name, /^([0-9]{4}-[0-9]{2}-[0-9]{2})\.json$/);
+	if (m) all_days[m[1]] = DAYS_DIR + "/" + name;
+}
+if (live && live.samples > 0) all_days[live_date] = "__LIVE__";
+
+// Build daily summary array across all stored days (up to RETENTION)
+let daily_list = [];
+let sorted_dates = sort(keys(all_days));
+let day_docs = {};
+
+// Determine which dates belong to requested window
+let want_days = 1;
+if (Q_RANGE == "7d") want_days = 7;
+else if (Q_RANGE == "30d") want_days = 30;
+else if (Q_RANGE == "90d") want_days = RETENTION;
+let cutoff = fmt_date(now - (want_days - 1) * 86400);
+
+let selected = [];
+for (let d in sorted_dates) {
+	let doc = (all_days[d] == "__LIVE__") ? live : load_json(all_days[d]);
+	if (!doc || !doc.totals) continue;
+	day_docs[d] = doc;
+	push(daily_list, [
+		d,
+		int(doc.totals.proxy_down || 0),
+		int(doc.totals.proxy_up || 0),
+		int(doc.totals.direct_down || 0),
+		int(doc.totals.direct_up || 0)
+	]);
+	if (Q_DAY != "") {
+		if (d == Q_DAY) push(selected, d);
+	} else if (d >= cutoff && d <= today) {
+		push(selected, d);
+	}
+}
+
+let tot = {
+	proxy_down: 0, proxy_up: 0, direct_down: 0, direct_up: 0,
+	reject_down: 0, reject_up: 0, mihomo_down: 0, mihomo_up: 0,
+	active_conns: live && live.totals ? +(live.totals.active_conns || 0) : 0,
+	seen_conns: 0,
+	proxy_rx_bps: live && live.totals ? +(live.totals.proxy_rx_bps || 0) : 0,
+	proxy_tx_bps: live && live.totals ? +(live.totals.proxy_tx_bps || 0) : 0,
+	direct_rx_bps: live && live.totals ? +(live.totals.direct_rx_bps || 0) : 0,
+	direct_tx_bps: live && live.totals ? +(live.totals.direct_tx_bps || 0) : 0,
+	memory: live && live.totals ? +(live.totals.memory || 0) : 0
+};
+let doms = {}, clis = {}, chns = {};
+let started_at = 0, updated_at = 0, samples = 0;
+
+for (let d in selected) {
+	let doc = day_docs[d];
+	let is_live_day = (d == live_date && live != null);
+	let t = doc.totals || {};
+	tot.proxy_down += +(t.proxy_down || 0);
+	tot.proxy_up += +(t.proxy_up || 0);
+	tot.direct_down += +(t.direct_down || 0);
+	tot.direct_up += +(t.direct_up || 0);
+	tot.reject_down += +(t.reject_down || 0);
+	tot.reject_up += +(t.reject_up || 0);
+	tot.mihomo_down += +(t.mihomo_down || 0);
+	tot.mihomo_up += +(t.mihomo_up || 0);
+	tot.seen_conns += +(t.seen_conns || 0);
+	samples += +(doc.samples || 0);
+	if (doc.started_at && (!started_at || doc.started_at < started_at)) started_at = doc.started_at;
+	if (doc.updated_at && doc.updated_at > updated_at) updated_at = doc.updated_at;
+
+	for (let item in (doc.domains || [])) {
+		if (!item || !item.host) continue;
+		let mode = item.mode || "proxy";
+		let k = item.host + "|" + mode;
+		let cur = doms[k];
+		if (!cur) {
+			cur = {
+				host: item.host, is_ip: !!item.is_ip, mode: mode,
+				down: 0, up: 0, rx_bps: 0, tx_bps: 0,
+				conns: 0, active: 0, rule: item.rule || "", chain: item.chain || "", src: item.src || "",
+				last_seen: +(item.last_seen || 0)
+			};
+			doms[k] = cur;
+		}
+		cur.down += +(item.down || 0);
+		cur.up += +(item.up || 0);
+		cur.conns += +(item.conns || 0);
+		if (is_live_day) {
+			cur.rx_bps += +(item.rx_bps || 0);
+			cur.tx_bps += +(item.tx_bps || 0);
+			cur.active += +(item.active || 0);
+		}
+		if (+(item.last_seen || 0) >= cur.last_seen) {
+			cur.last_seen = +(item.last_seen || 0);
+			if (item.rule) cur.rule = item.rule;
+			if (item.chain) cur.chain = item.chain;
+			if (item.src) cur.src = item.src;
+		}
+	}
+
+	for (let c in (doc.clients || [])) {
+		if (!c || !c.ip) continue;
+		let cur = clis[c.ip];
+		if (!cur) {
+			cur = {
+				ip: c.ip, proxy_down: 0, proxy_up: 0, direct_down: 0, direct_up: 0,
+				rx_bps: 0, tx_bps: 0, conns: 0, active: 0, top_host: c.top_host || "", _top_w: -1
+			};
+			clis[c.ip] = cur;
+		}
+		let pw = +(c.proxy_down || 0) + +(c.proxy_up || 0);
+		cur.proxy_down += +(c.proxy_down || 0);
+		cur.proxy_up += +(c.proxy_up || 0);
+		cur.direct_down += +(c.direct_down || 0);
+		cur.direct_up += +(c.direct_up || 0);
+		cur.conns += +(c.conns || 0);
+		if (is_live_day) {
+			cur.rx_bps += +(c.rx_bps || 0);
+			cur.tx_bps += +(c.tx_bps || 0);
+			cur.active += +(c.active || 0);
+		}
+		if (c.top_host && pw > cur._top_w) { cur._top_w = pw; cur.top_host = c.top_host; }
+	}
+
+	for (let ch in (doc.chains || [])) {
+		if (!ch || !ch.name) continue;
+		let cur = chns[ch.name];
+		if (!cur) {
+			cur = { name: ch.name, mode: ch.mode || "proxy", down: 0, up: 0, rx_bps: 0, tx_bps: 0, conns: 0, active: 0 };
+			chns[ch.name] = cur;
+		}
+		cur.down += +(ch.down || 0);
+		cur.up += +(ch.up || 0);
+		cur.conns += +(ch.conns || 0);
+		if (is_live_day) {
+			cur.rx_bps += +(ch.rx_bps || 0);
+			cur.tx_bps += +(ch.tx_bps || 0);
+			cur.active += +(ch.active || 0);
+		}
+	}
+}
+
+let dom_out = sort(values(doms), (a, b) => (b.down + b.up) - (a.down + a.up));
+if (length(dom_out) > 500) dom_out = slice(dom_out, 0, 500);
+let cli_out = map(sort(values(clis), (a, b) => (b.proxy_down + b.proxy_up) - (a.proxy_down + a.proxy_up)), (c) => ({
+	ip: c.ip, proxy_down: int(c.proxy_down), proxy_up: int(c.proxy_up),
+	direct_down: int(c.direct_down), direct_up: int(c.direct_up),
+	rx_bps: int(c.rx_bps), tx_bps: int(c.tx_bps), conns: c.conns, active: c.active, top_host: c.top_host
+}));
+let ch_out = sort(values(chns), (a, b) => (b.down + b.up) - (a.down + a.up));
+
+let out = {
+	ok: true,
+	version: 3,
+	engine: live ? (live.engine || "ucode") : "ucode",
+	source: live ? (live.source || "mihomo") : "history",
+	running: live ? !!live.running : false,
+	range: Q_DAY != "" ? "day" : Q_RANGE,
+	date: Q_DAY != "" ? Q_DAY : today,
+	date_from: length(selected) > 0 ? selected[0] : (Q_DAY || today),
+	date_to: length(selected) > 0 ? selected[length(selected) - 1] : (Q_DAY || today),
+	days_count: length(selected),
+	retention_days: RETENTION,
+	started_at: started_at,
+	updated_at: updated_at || now,
+	persisted_at: live ? +(live.persisted_at || 0) : updated_at,
+	samples: samples,
+	totals: tot,
+	domains: dom_out,
+	clients: cli_out,
+	chains: ch_out,
+	timeline: (Q_DAY == "" || Q_DAY == live_date) && live ? (live.timeline || []) : [],
+	daily: daily_list
+};
+print(sprintf("%J\n", out));
+'
+}
+
+stats_json() {
+	# Hot path: today live stats directly from RAM tmpfs
+	if [ -z "$day" ] && { [ -z "$range" ] || [ "$range" = "today" ]; }; then
+		if [ -s "$STATS_FILE" ]; then
+			cat "$STATS_FILE"
+			return
+		fi
+	fi
+
+	# Validate explicit single-day parameter YYYY-MM-DD
+	if [ -n "$day" ]; then
+		case "$day" in
+			[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+			*) echo '{"ok":false,"error":"日期格式不合法"}'; return ;;
+		esac
+	fi
+
+	if command -v ucode >/dev/null 2>&1; then
+		stats_range_ucode && return
+	fi
+
+	# Fallback without ucode: serve specific day file if requested, else live stats
+	if [ -n "$day" ] && [ -s "$DATA_DIR/days/$day.json" ]; then
+		cat "$DATA_DIR/days/$day.json"
+		return
+	fi
+	if [ -s "$STATS_FILE" ]; then
+		cat "$STATS_FILE"
+		return
+	fi
+	printf '{"ok":true,"version":3,"running":false,"engine":"none","source":"none","range":"today","days_count":0,"retention_days":%s,"started_at":0,"updated_at":0,"samples":0,"totals":{},"domains":[],"clients":[],"chains":[],"timeline":[],"daily":[]}' "$RETENTION_DAYS"
+}
+
+reset_stats_json() {
+	today=$(date +%Y-%m-%d 2>/dev/null || echo "")
+	if [ "$scope" = "all" ]; then
+		printf 'all\n' > "$RESET_FLAG" 2>/dev/null || true
+		rm -f "$STATS_FILE" "$STATE_DIR/state.tsv" "$DATA_DIR/days/"*.json 2>/dev/null || true
+		echo '{"ok":true,"reset":true,"scope":"all"}'
+	else
+		printf 'today\n' > "$RESET_FLAG" 2>/dev/null || true
+		rm -f "$STATS_FILE" "$STATE_DIR/state.tsv" 2>/dev/null || true
+		[ -n "$today" ] && rm -f "$DATA_DIR/days/$today.json" 2>/dev/null || true
+		echo '{"ok":true,"reset":true,"scope":"today"}'
+	fi
+}
+
 status_json() {
-	counts=$(awk '
-		function is_fake(ip) { return (ip ~ /^198\.18\./ || ip ~ /^198\.19\./) }
-		function is_lan(ip) {
-			return (ip ~ /^127\./ || ip ~ /^10\./ || ip ~ /^192\.168\./ || ip ~ /^169\.254\./ \
-				|| ip ~ /^172\.(1[6-9]|2[0-9]|3[0-1])\./ || ip ~ /^100\.(6[4-9]|[7-9][0-9]|1[0-2][0-9])\./)
-		}
-		function is_noise(ip) {
-			return (ip ~ /^224\./ || ip ~ /^239\./ || ip == "255.255.255.255" || ip == "0.0.0.0")
-		}
-		{
-			src=""; dst=""; orig=1; got=0
-			for (i=1;i<=NF;i++) {
-				if ($i ~ /^src=/ && orig) { src=substr($i,5); got=1 }
-				else if ($i ~ /^dst=/ && orig && got) { dst=substr($i,5); orig=0 }
-			}
-			if (src=="" || dst=="") next
-			if (is_noise(dst) || is_noise(src)) next
-			fake = is_fake(dst)
-			if (!fake && is_lan(src) && is_lan(dst)) next
-			if (!fake && !is_lan(src) && !is_lan(dst)) next
-			total++
-			if (fake) fake_n++
-		}
-		END { printf "%d %d", total+0, fake_n+0 }
-	' /proc/net/nf_conntrack 2>/dev/null)
+	now=$(date +%s 2>/dev/null || echo 0)
+	ts_ms=$(now_ms)
+	get_sys_cache "$now" "$refresh"
 
-	set -- $counts
-	total=${1:-0}
-	fake=${2:-0}
+	wan_if=$(sed -n '2p' "$SYS_CACHE" 2>/dev/null)
+	dns_j=$(sed -n '3p' "$SYS_CACHE" 2>/dev/null)
+	clash_j=$(sed -n '4p' "$SYS_CACHE" 2>/dev/null)
+	procs_j=$(sed -n '5p' "$SYS_CACHE" 2>/dev/null)
 
-	printf '{"ok":true,"time":%s,"ifaces":[' "$(date +%s 2>/dev/null || echo 0)"
-	ifaces_json
-	printf '],"dns_hijack":'
-	dns_hijack_json
-	printf ',"clash_api":'
-	probe_clash_api
-	printf ',"processes":['
-	collect_processes
-	printf '],"conn_total":%s,"fakeip":%s}' "$total" "$fake"
+	[ -n "$dns_j" ] || dns_j='{"detected":false,"source":"none","packets":0,"bytes":0,"detail":""}'
+	[ -n "$clash_j" ] || clash_j='{"found":false,"url":"","version":"","local_only":true}'
+
+	printf '{"ok":true,"time":%s,"ts_ms":%s,"ifaces":[' "$now" "$ts_ms"
+	ifaces_json "$wan_if"
+	printf '],"dns_hijack":%s,"clash_api":%s,"processes":[%s],"collector":' "$dns_j" "$clash_j" "$procs_j"
+	collector_status_json
+	printf '}'
 }
 
 case "$action" in
-	connections) connections_json 180 ;;
+	stats) stats_json ;;
+	reset_stats) reset_stats_json ;;
+	connections) connections_json 200 ;;
 	lookup) lookup_json ;;
 	rules)
 		body=$(mihomo_get /rules)

@@ -1,0 +1,1298 @@
+#!/bin/sh
+# MESL observation background traffic collector for OpenWrt.
+# Hot 5s snapshots stay in RAM (/tmp/mesl-dash); daily rollups persist to
+# /etc/mesl-dash/data/days/YYYY-MM-DD.json every 5 min, at midnight, and on exit,
+# with automatic 90-day retention pruning.
+# Automatically uses ucode when available; falls back to pure BusyBox ash + awk.
+
+export LC_ALL=C
+
+STATE_DIR="${MESL_DASH_DIR:-/tmp/mesl-dash}"
+DATA_DIR="${MESL_DATA_DIR:-/etc/mesl-dash/data}"
+RETENTION_DAYS="${MESL_RETENTION_DAYS:-90}"
+FLUSH_INTERVAL="${MESL_FLUSH_INTERVAL:-300}"
+INTERVAL="${MESL_DASH_INTERVAL:-2}"
+MAX_DOMAINS="${MESL_DASH_MAX_DOMAINS:-500}"
+MAX_CLIENTS="${MESL_DASH_MAX_CLIENTS:-128}"
+MAX_CHAINS="${MESL_DASH_MAX_CHAINS:-128}"
+RUNTIME_YAML="${MESL_RUNTIME_YAML:-/dev/shm/mesl-0/runtime.yaml}"
+SECRET_FILE="${MESL_SECRET_FILE:-/etc/mesl/controller_secret}"
+
+mkdir -p "$STATE_DIR" "$DATA_DIR/days" 2>/dev/null || true
+
+STATS_FILE="$STATE_DIR/stats.json"
+RESET_FLAG="$STATE_DIR/reset.flag"
+PID_FILE="$STATE_DIR/collector.pid"
+HTTP_CACHE="$STATE_DIR/http_client"
+CONN_TMP="$STATE_DIR/conn.raw"
+
+echo "$$" > "$PID_FILE"
+
+# ---------------------------------------------------------------------------
+# Mihomo endpoint & fastest authenticated local HTTP client
+# ---------------------------------------------------------------------------
+
+mihomo_port() {
+	if [ -n "${MESL_MIHOMO_PORT:-}" ]; then
+		echo "$MESL_MIHOMO_PORT"
+		return
+	fi
+	p=$(awk '
+		/^[[:space:]]*external-controller[[:space:]]*:/ {
+			line = $0
+			sub(/^[^:]*:[[:space:]]*/, "", line)
+			gsub(/["'\''[:space:]]/, "", line)
+			n = split(line, a, ":")
+			port = a[n] + 0
+			if (port > 0 && port <= 65535) { print port; exit }
+		}
+	' "$RUNTIME_YAML" 2>/dev/null)
+	[ -n "$p" ] && echo "$p" || echo 9688
+}
+
+mihomo_secret() {
+	[ -r "$SECRET_FILE" ] && tr -d '\r\n' < "$SECRET_FILE" 2>/dev/null
+}
+
+detect_http_client() {
+	if command -v curl >/dev/null 2>&1; then
+		echo "curl"
+		return
+	fi
+	if command -v wget >/dev/null 2>&1; then
+		if wget --help 2>&1 | grep -q -- '--header'; then
+			echo "wget_hdr"
+			return
+		fi
+	fi
+	if command -v nc >/dev/null 2>&1; then
+		echo "nc"
+		return
+	fi
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		echo "uclient"
+		return
+	fi
+	echo "wget"
+}
+
+HTTP_CLIENT=$(detect_http_client)
+printf '%s\n' "$HTTP_CLIENT" > "$HTTP_CACHE"
+
+mihomo_fetch() {
+	path=$1
+	port=$(mihomo_port)
+	sec=$(mihomo_secret)
+	url="http://127.0.0.1:${port}${path}"
+
+	case "$HTTP_CLIENT" in
+		curl)
+			if [ -n "$sec" ]; then
+				curl -fsS --connect-timeout 2 --max-time 3 -H "Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
+			else
+				curl -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null && return 0
+			fi
+			;;
+		wget_hdr)
+			if [ -n "$sec" ]; then
+				wget -q -T 2 -O - --header="Authorization: Bearer $sec" "$url" 2>/dev/null && return 0
+			else
+				wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+			fi
+			;;
+		nc)
+			out=$(
+				if [ -n "$sec" ]; then
+					printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' "$path" "$port" "$sec"
+				else
+					printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' "$path" "$port"
+				fi | nc 127.0.0.1 "$port" 2>/dev/null
+			)
+			case "$out" in
+				HTTP/1.*\ 200*)
+					printf '%s' "$out" | awk 'body { print; next } /^\r?$/ { body=1 }'
+					return 0
+					;;
+			esac
+			;;
+		uclient)
+			if [ -z "$sec" ]; then
+				uclient-fetch -q -T 2 -O - "$url" 2>/dev/null && return 0
+			fi
+			;;
+		*)
+			if [ -z "$sec" ]; then
+				wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+			fi
+			;;
+	esac
+
+	if [ -n "$sec" ] && [ "$HTTP_CLIENT" != "nc" ] && command -v nc >/dev/null 2>&1; then
+		out=$(printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n' "$path" "$port" "$sec" \
+			| nc 127.0.0.1 "$port" 2>/dev/null)
+		case "$out" in
+			HTTP/1.*\ 200*)
+				printf '%s' "$out" | awk 'body { print; next } /^\r?$/ { body=1 }'
+				return 0
+				;;
+		esac
+	fi
+
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -T 2 -O - "$url" 2>/dev/null && return 0
+	fi
+	if command -v wget >/dev/null 2>&1; then
+		wget -q -T 2 -O - "$url" 2>/dev/null && return 0
+	fi
+	return 1
+}
+
+# ---------------------------------------------------------------------------
+# Engine 1: ucode (native C JSON parsing, single persistent process, 90d store)
+# ---------------------------------------------------------------------------
+
+can_use_ucode() {
+	[ "${MESL_FORCE_AWK:-0}" = "1" ] && return 1
+	command -v ucode >/dev/null 2>&1 || return 1
+	ucode -e 'import { popen, writefile, readfile, rename, stat, unlink, lsdir, mkdir } from "fs"; let x = json("{\"a\":1}"); let lt = localtime(); exit(x && x.a == 1 && lt.year > 2000 ? 0 : 1);' >/dev/null 2>&1
+}
+
+run_ucode_engine() {
+	UC_SCRIPT="$STATE_DIR/collector.uc"
+	cat <<'UCEOF' > "$UC_SCRIPT"
+import { popen, readfile, writefile, rename, stat, unlink, lsdir, mkdir } from 'fs';
+
+const STATE_DIR = getenv('MESL_DASH_DIR') || '/tmp/mesl-dash';
+const DATA_DIR = getenv('MESL_DATA_DIR') || '/etc/mesl-dash/data';
+const DAYS_DIR = DATA_DIR + '/days';
+const RETENTION_DAYS = +(getenv('MESL_RETENTION_DAYS') || 90);
+const FLUSH_INTERVAL = +(getenv('MESL_FLUSH_INTERVAL') || 300);
+const INTERVAL = +(getenv('MESL_DASH_INTERVAL') || 2);
+const MAX_DOMAINS = +(getenv('MESL_DASH_MAX_DOMAINS') || 500);
+const MAX_CLIENTS = +(getenv('MESL_DASH_MAX_CLIENTS') || 128);
+const MAX_CHAINS = +(getenv('MESL_DASH_MAX_CHAINS') || 128);
+const RUNTIME_YAML = getenv('MESL_RUNTIME_YAML') || '/dev/shm/mesl-0/runtime.yaml';
+const SECRET_FILE = getenv('MESL_SECRET_FILE') || '/etc/mesl/controller_secret';
+const HTTP_CLIENT = getenv('MESL_HTTP_CLIENT') || 'curl';
+const FIXED_PORT = getenv('MESL_MIHOMO_PORT') || '';
+
+const STATS_FILE = STATE_DIR + '/stats.json';
+const STATS_TMP = STATE_DIR + '/stats.json.tmp';
+const RESET_FLAG = STATE_DIR + '/reset.flag';
+const PID_FILE = STATE_DIR + '/collector.pid';
+
+mkdir(STATE_DIR);
+mkdir(DATA_DIR);
+mkdir(DAYS_DIR);
+
+function fmt_date(ts) {
+	let lt = localtime(ts);
+	return sprintf('%04d-%02d-%02d', lt.year, lt.mon, lt.mday);
+}
+
+function read_port() {
+	if (FIXED_PORT != '') return +FIXED_PORT;
+	let txt = readfile(RUNTIME_YAML);
+	if (txt) {
+		for (let line in split(txt, '\n')) {
+			let m = match(line, /^[ \t]*external-controller[ \t]*:[ \t]*["']?[^"']*:([0-9]+)["']?/);
+			if (m && +m[1] > 0) return +m[1];
+		}
+	}
+	return 9688;
+}
+
+function read_secret() {
+	let s = readfile(SECRET_FILE);
+	return s ? trim(s) : '';
+}
+
+function sh_quote(s) {
+	return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+function fetch_mihomo(path) {
+	let port = read_port();
+	let sec = read_secret();
+	let url = sprintf('http://127.0.0.1:%d%s', port, path);
+	let cmd = '';
+
+	if (HTTP_CLIENT == 'curl') {
+		cmd = sec != ''
+			? sprintf('curl -fsS --connect-timeout 2 --max-time 3 -H %s %s 2>/dev/null', sh_quote('Authorization: Bearer ' + sec), sh_quote(url))
+			: sprintf('curl -fsS --connect-timeout 2 --max-time 3 %s 2>/dev/null', sh_quote(url));
+	} else if (HTTP_CLIENT == 'wget_hdr') {
+		cmd = sec != ''
+			? sprintf('wget -q -T 2 -O - --header=%s %s 2>/dev/null', sh_quote('Authorization: Bearer ' + sec), sh_quote(url))
+			: sprintf('wget -q -T 2 -O - %s 2>/dev/null', sh_quote(url));
+	} else if (HTTP_CLIENT == 'nc') {
+		let req = sec != ''
+			? sprintf('GET %s HTTP/1.0\\r\\nHost: 127.0.0.1:%d\\r\\nAuthorization: Bearer %s\\r\\nConnection: close\\r\\n\\r\\n', path, port, sec)
+			: sprintf('GET %s HTTP/1.0\\r\\nHost: 127.0.0.1:%d\\r\\nConnection: close\\r\\n\\r\\n', path, port);
+		cmd = sprintf("printf '%s' | nc 127.0.0.1 %d 2>/dev/null", replace(req, "'", "'\\''"), port);
+	} else {
+		cmd = sprintf('uclient-fetch -q -T 2 -O - %s 2>/dev/null || wget -q -T 2 -O - %s 2>/dev/null', sh_quote(url), sh_quote(url));
+	}
+
+	let p = popen(cmd, 'r');
+	if (!p) return null;
+	let out = p.read('all');
+	p.close();
+	if (!out || length(out) < 2) return null;
+
+	if (HTTP_CLIENT == 'nc') {
+		if (!match(out, /^HTTP\/1\.[01] 200/)) return null;
+		let idx = index(out, '\r\n\r\n');
+		if (idx >= 0) out = substr(out, idx + 4);
+		else {
+			idx = index(out, '\n\n');
+			if (idx >= 0) out = substr(out, idx + 2);
+		}
+	}
+
+	try {
+		return json(out);
+	} catch (e) {
+		return null;
+	}
+}
+
+function is_fake_ip(ip) { return match(ip || '', /^198\.1[89]\./) != null; }
+function is_lan_ip(ip) {
+	return match(ip || '', /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|100\.(6[4-9]|[7-9][0-9]|1[0-2][0-9])\.)/) != null;
+}
+function is_noise_ip(ip) { return match(ip || '', /^(224\.|239\.|255\.255\.255\.255$|0\.0\.0\.0$)/) != null; }
+
+function fetch_conntrack() {
+	let txt = readfile('/proc/net/nf_conntrack') || readfile('/proc/net/ip_conntrack');
+	if (!txt) return null;
+	let lines = split(txt, '\n');
+	let conns = [];
+	for (let line in lines) {
+		if (!line) continue;
+		let parts = split(trim(line), /[ \t]+/);
+		let proto = '', src = '', dst = '', sport = '', dport = '';
+		let up = 0, down = 0, got_src = false, orig = true, byte_idx = 0;
+		for (let tok in parts) {
+			if (tok == 'tcp' || tok == 'udp' || tok == 'icmp') proto = tok;
+			else if (orig && substr(tok, 0, 4) == 'src=') { src = substr(tok, 4); got_src = true; }
+			else if (orig && got_src && substr(tok, 0, 4) == 'dst=') { dst = substr(tok, 4); }
+			else if (orig && sport == '' && substr(tok, 0, 6) == 'sport=') { sport = substr(tok, 6); }
+			else if (orig && dport == '' && substr(tok, 0, 6) == 'dport=') { dport = substr(tok, 6); orig = false; }
+			else if (substr(tok, 0, 6) == 'bytes=') {
+				let v = +substr(tok, 6);
+				if (byte_idx == 0) up = v;
+				else if (byte_idx == 1) down = v;
+				byte_idx++;
+			}
+		}
+		if (!proto || !src || !dst) continue;
+		if (is_noise_ip(src) || is_noise_ip(dst)) continue;
+		let fake = is_fake_ip(dst);
+		if (!fake && is_lan_ip(src) && is_lan_ip(dst)) continue;
+		if (!fake && !is_lan_ip(src) && !is_lan_ip(dst)) continue;
+		push(conns, {
+			id: proto + ':' + src + ':' + sport + '>' + dst + ':' + dport,
+			metadata: { network: proto, sourceIP: src, destinationIP: dst, destinationPort: dport, host: '' },
+			upload: up, download: down,
+			chains: [fake ? 'Fake-IP' : 'DIRECT'],
+			rule: fake ? 'Fake-IP' : 'Conntrack', rulePayload: ''
+		});
+	}
+	return { connections: conns, downloadTotal: 0, uploadTotal: 0, memory: 0, _source: 'conntrack' };
+}
+
+function classify_mode(chains) {
+	if (!chains || length(chains) == 0) return 'direct';
+	let u = uc('' + chains[0]);
+	if (u == 'DIRECT' || u == 'COMPATIBLE' || u == 'PASS') return 'direct';
+	if (substr(u, 0, 6) == 'REJECT') return 'reject';
+	return 'proxy';
+}
+
+function norm_host(meta) {
+	let h = trim(lc(meta.host || ''));
+	if (length(h) > 1 && substr(h, -1) == '.') h = substr(h, 0, length(h) - 1);
+	if (h != '') return [h, false];
+	let ip = meta.destinationIP || '';
+	return [ip || 'unknown', true];
+}
+
+let state;
+let daily_index = {}; // date -> [date, proxy_down, proxy_up, direct_down, direct_up]
+let last_flush = 0;
+let stop_requested = false;
+
+function init_day_counters(now, date_str, keep_baseline) {
+	let prev_seen = keep_baseline && state ? state.seen : {};
+	let prev_mi = keep_baseline && state ? state.mihomo_init : false;
+	let prev_md = keep_baseline && state ? state.prev_m_down : 0;
+	let prev_mu = keep_baseline && state ? state.prev_m_up : 0;
+
+	state = {
+		date: date_str,
+		started_at: now,
+		updated_at: now,
+		persisted_at: 0,
+		last_tick: keep_baseline && state ? state.last_tick : 0,
+		samples: 0,
+		need_baseline: !keep_baseline,
+		source: 'mihomo',
+		seen: prev_seen,
+		domains: {},
+		clients: {},
+		chains: {},
+		timeline: {},
+		mihomo_init: prev_mi,
+		prev_m_down: prev_md,
+		prev_m_up: prev_mu,
+		m_down_total: 0,
+		m_up_total: 0,
+		proxy_down: 0,
+		proxy_up: 0,
+		direct_down: 0,
+		direct_up: 0,
+		reject_down: 0,
+		reject_up: 0,
+		seen_conns: 0,
+		active_conns: 0,
+		proxy_rx_bps: 0,
+		proxy_tx_bps: 0,
+		direct_rx_bps: 0,
+		direct_tx_bps: 0,
+		memory: 0
+	};
+}
+
+function prune_old_days(now) {
+	let cutoff = fmt_date(now - (RETENTION_DAYS - 1) * 86400);
+	let entries = lsdir(DAYS_DIR) || [];
+	for (let name in entries) {
+		let m = match(name, /^([0-9]{4}-[0-9]{2}-[0-9]{2})\.json$/);
+		if (!m) continue;
+		if (m[1] < cutoff) {
+			unlink(DAYS_DIR + '/' + name);
+			delete daily_index[m[1]];
+		}
+	}
+}
+
+function rebuild_daily_index(now) {
+	daily_index = {};
+	prune_old_days(now);
+	let entries = lsdir(DAYS_DIR) || [];
+	for (let name in entries) {
+		let m = match(name, /^([0-9]{4}-[0-9]{2}-[0-9]{2})\.json$/);
+		if (!m) continue;
+		let raw = readfile(DAYS_DIR + '/' + name);
+		if (!raw) continue;
+		try {
+			let d = json(raw);
+			if (d && d.totals) {
+				daily_index[m[1]] = [
+					m[1],
+					int(d.totals.proxy_down || 0),
+					int(d.totals.proxy_up || 0),
+					int(d.totals.direct_down || 0),
+					int(d.totals.direct_up || 0)
+				];
+			}
+		} catch (e) {}
+	}
+}
+
+function restore_today(date_str) {
+	let path = DAYS_DIR + '/' + date_str + '.json';
+	let raw = readfile(path);
+	if (!raw) return false;
+	try {
+		let d = json(raw);
+		if (!d || !d.totals) return false;
+		state.started_at = +(d.started_at || state.started_at);
+		state.persisted_at = +(d.updated_at || 0);
+		state.samples = +(d.samples || 0);
+		state.source = d.source || 'mihomo';
+		state.proxy_down = +(d.totals.proxy_down || 0);
+		state.proxy_up = +(d.totals.proxy_up || 0);
+		state.direct_down = +(d.totals.direct_down || 0);
+		state.direct_up = +(d.totals.direct_up || 0);
+		state.reject_down = +(d.totals.reject_down || 0);
+		state.reject_up = +(d.totals.reject_up || 0);
+		state.m_down_total = +(d.totals.mihomo_down || 0);
+		state.m_up_total = +(d.totals.mihomo_up || 0);
+		state.seen_conns = +(d.totals.seen_conns || 0);
+
+		for (let item in (d.domains || [])) {
+			if (!item || !item.host) continue;
+			let mode = item.mode || 'proxy';
+			let dk = item.host + '|' + mode;
+			state.domains[dk] = {
+				host: item.host, is_ip: !!item.is_ip, mode: mode,
+				down: +(item.down || 0), up: +(item.up || 0),
+				rx_bps: 0, tx_bps: 0,
+				conns: +(item.conns || 0), active: 0,
+				rule: item.rule || '', chain: item.chain || '', src: item.src || '',
+				last_seen: +(item.last_seen || 0)
+			};
+		}
+		for (let c in (d.clients || [])) {
+			if (!c || !c.ip) continue;
+			let hosts = {};
+			if (c.top_host) hosts[c.top_host] = +(c.proxy_down || 0) + +(c.proxy_up || 0);
+			state.clients[c.ip] = {
+				ip: c.ip,
+				proxy_down: +(c.proxy_down || 0), proxy_up: +(c.proxy_up || 0),
+				direct_down: +(c.direct_down || 0), direct_up: +(c.direct_up || 0),
+				rx_bps: 0, tx_bps: 0,
+				conns: +(c.conns || 0), active: 0,
+				top_host: c.top_host || '', hosts: hosts
+			};
+		}
+		for (let ch in (d.chains || [])) {
+			if (!ch || !ch.name) continue;
+			state.chains[ch.name] = {
+				name: ch.name, mode: ch.mode || 'proxy',
+				down: +(ch.down || 0), up: +(ch.up || 0),
+				rx_bps: 0, tx_bps: 0,
+				conns: +(ch.conns || 0), active: 0
+			};
+		}
+		for (let row in (d.timeline || [])) {
+			if (type(row) == 'array' && length(row) >= 5) {
+				state.timeline['' + row[0]] = [row[0], row[1], row[2], row[3], row[4]];
+			}
+		}
+		// Always re-baseline active Mihomo sockets after restart so we don't double count open sockets
+		state.need_baseline = true;
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function prune_domains() {
+	let ks = keys(state.domains);
+	if (length(ks) <= MAX_DOMAINS) return;
+	let arr = [];
+	for (let k in ks) {
+		if (k == '(other)|proxy' || k == '(other)|direct') continue;
+		let d = state.domains[k];
+		if (d.active > 0) continue;
+		push(arr, [k, d.down + d.up, d.last_seen]);
+	}
+	sort(arr, (a, b) => (a[1] - b[1]) || (a[2] - b[2]));
+	let drop = length(ks) - MAX_DOMAINS;
+	for (let i = 0; i < drop && i < length(arr); i++) {
+		let k = arr[i][0];
+		let d = state.domains[k];
+		let ok = '(other)|' + d.mode;
+		if (!state.domains[ok]) {
+			state.domains[ok] = {
+				host: '(其他低流量域名)', is_ip: false, mode: d.mode,
+				down: 0, up: 0, rx_bps: 0, tx_bps: 0,
+				conns: 0, active: 0, rule: '', chain: '', src: '', last_seen: d.last_seen
+			};
+		}
+		let o = state.domains[ok];
+		o.down += d.down; o.up += d.up; o.conns += d.conns;
+		if (d.last_seen > o.last_seen) o.last_seen = d.last_seen;
+		delete state.domains[k];
+	}
+}
+
+function prune_map(map_obj, limit, score_fn) {
+	let ks = keys(map_obj);
+	if (length(ks) <= limit) return;
+	let arr = [];
+	for (let k in ks) push(arr, [k, score_fn(map_obj[k])]);
+	sort(arr, (a, b) => a[1] - b[1]);
+	let drop = length(ks) - limit;
+	for (let i = 0; i < drop && i < length(arr); i++) delete map_obj[arr[i][0]];
+}
+
+function build_payload(include_daily) {
+	let dom_out = [];
+	for (let k in state.domains) {
+		let d = state.domains[k];
+		push(dom_out, {
+			host: d.host, is_ip: d.is_ip, mode: d.mode,
+			down: int(d.down), up: int(d.up),
+			rx_bps: int(d.rx_bps), tx_bps: int(d.tx_bps),
+			conns: d.conns, active: d.active,
+			rule: d.rule, chain: d.chain, src: d.src, last_seen: d.last_seen
+		});
+	}
+	sort(dom_out, (a, b) => (b.down + b.up) - (a.down + a.up));
+
+	let cli_out = [];
+	for (let k in state.clients) {
+		let c = state.clients[k];
+		let best_h = c.top_host || '', best_v = -1;
+		let hk = keys(c.hosts);
+		if (length(hk) > 64) {
+			let pairs = map(hk, (h) => [h, c.hosts[h]]);
+			sort(pairs, (a, b) => b[1] - a[1]);
+			c.hosts = {};
+			for (let i = 0; i < 32 && i < length(pairs); i++) c.hosts[pairs[i][0]] = pairs[i][1];
+			hk = keys(c.hosts);
+		}
+		for (let h in hk) {
+			if (c.hosts[h] > best_v) { best_v = c.hosts[h]; best_h = h; }
+		}
+		c.top_host = best_h;
+		push(cli_out, {
+			ip: c.ip,
+			proxy_down: int(c.proxy_down), proxy_up: int(c.proxy_up),
+			direct_down: int(c.direct_down), direct_up: int(c.direct_up),
+			rx_bps: int(c.rx_bps), tx_bps: int(c.tx_bps),
+			conns: c.conns, active: c.active, top_host: best_h
+		});
+	}
+	sort(cli_out, (a, b) => (b.proxy_down + b.proxy_up) - (a.proxy_down + a.proxy_up));
+
+	let ch_out = [];
+	for (let k in state.chains) {
+		let ch = state.chains[k];
+		push(ch_out, {
+			name: ch.name, mode: ch.mode,
+			down: int(ch.down), up: int(ch.up),
+			rx_bps: int(ch.rx_bps), tx_bps: int(ch.tx_bps),
+			conns: ch.conns, active: ch.active
+		});
+	}
+	sort(ch_out, (a, b) => (b.down + b.up) - (a.down + a.up));
+
+	let tl_keys = sort(keys(state.timeline), (a, b) => (+a) - (+b));
+	let tl_out = map(tl_keys, (k) => state.timeline[k]);
+
+	daily_index[state.date] = [
+		state.date,
+		int(state.proxy_down), int(state.proxy_up),
+		int(state.direct_down), int(state.direct_up)
+	];
+
+	let payload = {
+		ok: true,
+		version: 3,
+		engine: 'ucode',
+		source: state.source,
+		running: true,
+		range: 'today',
+		date: state.date,
+		days_count: 1,
+		retention_days: RETENTION_DAYS,
+		interval: INTERVAL,
+		started_at: state.started_at,
+		updated_at: state.updated_at,
+		persisted_at: state.persisted_at,
+		samples: state.samples,
+		totals: {
+			proxy_down: int(state.proxy_down),
+			proxy_up: int(state.proxy_up),
+			direct_down: int(state.direct_down),
+			direct_up: int(state.direct_up),
+			reject_down: int(state.reject_down),
+			reject_up: int(state.reject_up),
+			mihomo_down: int(state.m_down_total),
+			mihomo_up: int(state.m_up_total),
+			active_conns: state.active_conns,
+			seen_conns: state.seen_conns,
+			proxy_rx_bps: state.proxy_rx_bps,
+			proxy_tx_bps: state.proxy_tx_bps,
+			direct_rx_bps: state.direct_rx_bps,
+			direct_tx_bps: state.direct_tx_bps,
+			memory: state.memory
+		},
+		domains: dom_out,
+		clients: cli_out,
+		chains: ch_out,
+		timeline: tl_out
+	};
+
+	if (include_daily) {
+		let dkeys = sort(keys(daily_index));
+		payload.daily = map(dkeys, (k) => daily_index[k]);
+	}
+	return payload;
+}
+
+function flush_day_to_disk(now) {
+	if (!state || !state.date) return;
+	let path = DAYS_DIR + '/' + state.date + '.json';
+	let tmp = path + '.tmp';
+	state.persisted_at = now;
+	let payload = build_payload(false);
+	if (writefile(tmp, sprintf('%J', payload))) {
+		rename(tmp, path);
+		last_flush = now;
+	}
+}
+
+function wipe_all_history() {
+	let entries = lsdir(DAYS_DIR) || [];
+	for (let name in entries) {
+		if (match(name, /^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json(\.tmp)?$/)) {
+			unlink(DAYS_DIR + '/' + name);
+		}
+	}
+	daily_index = {};
+}
+
+function sample_once() {
+	let now = time();
+	let today = fmt_date(now);
+
+	if (stat(RESET_FLAG)) {
+		let scope = trim(readfile(RESET_FLAG) || 'today');
+		unlink(RESET_FLAG);
+		if (scope == 'all') {
+			wipe_all_history();
+		} else {
+			unlink(DAYS_DIR + '/' + today + '.json');
+			delete daily_index[today];
+		}
+		init_day_counters(now, today, false);
+		last_flush = 0;
+	}
+
+	// Seamless midnight rollover: flush old day, preserve active connection baseline
+	if (state.date != today) {
+		flush_day_to_disk(now);
+		init_day_counters(now, today, true);
+		prune_old_days(now);
+		last_flush = 0;
+	}
+
+	let data = fetch_mihomo('/connections');
+	let source = 'mihomo';
+	if (!data || type(data.connections) != 'array') {
+		data = fetch_conntrack();
+		source = 'conntrack';
+	}
+	if (!data) return;
+
+	let dt = state.last_tick > 0 ? (now - state.last_tick) : INTERVAL;
+	if (dt < 1) dt = 1;
+	let is_baseline = state.need_baseline;
+
+	state.source = source;
+	state.samples++;
+	state.updated_at = now;
+	state.last_tick = now;
+	state.need_baseline = false;
+	state.memory = +(data.memory || 0);
+
+	if (source == 'mihomo') {
+		let cur_md = +(data.downloadTotal || 0);
+		let cur_mu = +(data.uploadTotal || 0);
+		if (!state.mihomo_init) {
+			state.mihomo_init = true;
+			state.prev_m_down = cur_md;
+			state.prev_m_up = cur_mu;
+		} else {
+			let dmd = cur_md >= state.prev_m_down ? (cur_md - state.prev_m_down) : cur_md;
+			let dmu = cur_mu >= state.prev_m_up ? (cur_mu - state.prev_m_up) : cur_mu;
+			state.m_down_total += dmd;
+			state.m_up_total += dmu;
+			state.prev_m_down = cur_md;
+			state.prev_m_up = cur_mu;
+		}
+	}
+
+	for (let k in state.domains) { state.domains[k].active = 0; state.domains[k].rx_bps = 0; state.domains[k].tx_bps = 0; }
+	for (let k in state.clients) { state.clients[k].active = 0; state.clients[k].rx_bps = 0; state.clients[k].tx_bps = 0; }
+	for (let k in state.chains) { state.chains[k].active = 0; state.chains[k].rx_bps = 0; state.chains[k].tx_bps = 0; }
+
+	let conns = data.connections || [];
+	let new_seen = {};
+	let tick_p_down = 0, tick_p_up = 0, tick_d_down = 0, tick_d_up = 0;
+	state.active_conns = length(conns);
+
+	for (let c in conns) {
+		if (!c || !c.id) continue;
+		let id = '' + c.id;
+		let cur_up = +(c.upload || 0);
+		let cur_down = +(c.download || 0);
+		let prev = state.seen[id];
+		let is_new = !prev;
+		let dup = 0, ddown = 0;
+
+		if (is_baseline) {
+			dup = 0; ddown = 0;
+		} else if (is_new) {
+			dup = cur_up; ddown = cur_down;
+		} else {
+			dup = cur_up >= prev[0] ? (cur_up - prev[0]) : cur_up;
+			ddown = cur_down >= prev[1] ? (cur_down - prev[1]) : cur_down;
+		}
+		new_seen[id] = [cur_up, cur_down];
+
+		let meta = c.metadata || {};
+		let nh = norm_host(meta);
+		let host = nh[0], is_ip = nh[1];
+		let chains = type(c.chains) == 'array' ? c.chains : [];
+		let mode = classify_mode(chains);
+		let chain_name = length(chains) > 0 ? ('' + chains[0]) : (mode == 'direct' ? 'DIRECT' : 'PROXY');
+		let rule = c.rule || '';
+		if (c.rulePayload) rule = rule ? (rule + '(' + c.rulePayload + ')') : c.rulePayload;
+		let src = meta.sourceIP || '';
+
+		if (is_new && !is_baseline) state.seen_conns++;
+
+		if (mode == 'proxy') {
+			state.proxy_down += ddown; state.proxy_up += dup;
+			tick_p_down += ddown; tick_p_up += dup;
+		} else if (mode == 'direct') {
+			state.direct_down += ddown; state.direct_up += dup;
+			tick_d_down += ddown; tick_d_up += dup;
+		} else {
+			state.reject_down += ddown; state.reject_up += dup;
+		}
+
+		let dk = host + '|' + mode;
+		let dobj = state.domains[dk];
+		if (!dobj) {
+			dobj = {
+				host: host, is_ip: is_ip, mode: mode,
+				down: 0, up: 0, rx_bps: 0, tx_bps: 0,
+				conns: 0, active: 0, rule: rule, chain: chain_name, src: src, last_seen: now
+			};
+			state.domains[dk] = dobj;
+		}
+		dobj.down += ddown; dobj.up += dup;
+		dobj.rx_bps += ddown / dt; dobj.tx_bps += dup / dt;
+		dobj.active++;
+		if (is_new && !is_baseline) dobj.conns++;
+		if (rule) dobj.rule = rule;
+		if (chain_name) dobj.chain = chain_name;
+		if (src) dobj.src = src;
+		dobj.last_seen = now;
+
+		if (src != '') {
+			let cobj = state.clients[src];
+			if (!cobj) {
+				cobj = {
+					ip: src, proxy_down: 0, proxy_up: 0, direct_down: 0, direct_up: 0,
+					rx_bps: 0, tx_bps: 0, conns: 0, active: 0, top_host: host, hosts: {}
+				};
+				state.clients[src] = cobj;
+			}
+			if (mode == 'proxy') {
+				cobj.proxy_down += ddown; cobj.proxy_up += dup;
+				cobj.rx_bps += ddown / dt; cobj.tx_bps += dup / dt;
+				cobj.hosts[host] = (cobj.hosts[host] || 0) + ddown + dup;
+			} else if (mode == 'direct') {
+				cobj.direct_down += ddown; cobj.direct_up += dup;
+			}
+			cobj.active++;
+			if (is_new && !is_baseline) cobj.conns++;
+		}
+
+		let chobj = state.chains[chain_name];
+		if (!chobj) {
+			chobj = { name: chain_name, mode: mode, down: 0, up: 0, rx_bps: 0, tx_bps: 0, conns: 0, active: 0 };
+			state.chains[chain_name] = chobj;
+		}
+		chobj.down += ddown; chobj.up += dup;
+		chobj.rx_bps += ddown / dt; chobj.tx_bps += dup / dt;
+		chobj.active++;
+		if (is_new && !is_baseline) chobj.conns++;
+	}
+
+	state.seen = new_seen;
+	state.proxy_rx_bps = int(tick_p_down / dt);
+	state.proxy_tx_bps = int(tick_p_up / dt);
+	state.direct_rx_bps = int(tick_d_down / dt);
+	state.direct_tx_bps = int(tick_d_up / dt);
+
+	let bucket = int(now / 60) * 60;
+	let bk = '' + bucket;
+	if (!state.timeline[bk]) state.timeline[bk] = [bucket, 0, 0, 0, 0];
+	state.timeline[bk][1] += tick_p_down;
+	state.timeline[bk][2] += tick_p_up;
+	state.timeline[bk][3] += tick_d_down;
+	state.timeline[bk][4] += tick_d_up;
+
+	let cutoff = bucket - 3600;
+	for (let k in keys(state.timeline)) {
+		if (+k < cutoff) delete state.timeline[k];
+	}
+
+	prune_domains();
+	prune_map(state.clients, MAX_CLIENTS, (x) => x.proxy_down + x.proxy_up + x.direct_down + x.direct_up);
+	prune_map(state.chains, MAX_CHAINS, (x) => x.down + x.up);
+
+	// Persist to disk periodically (every FLUSH_INTERVAL seconds, or once right after first real delta)
+	if (last_flush == 0 || (now - last_flush) >= FLUSH_INTERVAL) {
+		flush_day_to_disk(now);
+	}
+
+	let payload = build_payload(true);
+	if (writefile(STATS_TMP, sprintf('%J', payload))) {
+		rename(STATS_TMP, STATS_FILE);
+	}
+}
+
+function handle_exit() {
+	stop_requested = true;
+}
+
+if (type(signal) == 'function') {
+	signal('SIGTERM', handle_exit);
+	signal('SIGINT', handle_exit);
+}
+
+let boot_now = time();
+let boot_day = fmt_date(boot_now);
+rebuild_daily_index(boot_now);
+init_day_counters(boot_now, boot_day, false);
+restore_today(boot_day);
+
+if (getenv('MESL_RUN_ONCE') == '1') {
+	sample_once();
+	flush_day_to_disk(time());
+	exit(0);
+}
+
+while (!stop_requested) {
+	sample_once();
+	if (stop_requested) break;
+	sleep(INTERVAL * 1000);
+}
+
+flush_day_to_disk(time());
+unlink(PID_FILE);
+exit(0);
+UCEOF
+	MESL_HTTP_CLIENT="$HTTP_CLIENT" \
+	MESL_DATA_DIR="$DATA_DIR" \
+	MESL_RETENTION_DAYS="$RETENTION_DAYS" \
+	MESL_FLUSH_INTERVAL="$FLUSH_INTERVAL" \
+	MESL_RUN_ONCE="${RUN_ONCE:-0}" \
+	exec ucode "$UC_SCRIPT"
+}
+
+# ---------------------------------------------------------------------------
+# Engine 2: Pure BusyBox ash + POSIX awk fallback (zero extra dependencies)
+# ---------------------------------------------------------------------------
+
+AWK_STATE="$STATE_DIR/state.tsv"
+LAST_FLUSH=0
+CUR_DAY=$(date +%Y-%m-%d 2>/dev/null || echo 1970-01-01)
+
+awk_prune_days() {
+	cutoff=$(awk -v d="$RETENTION_DAYS" -v now="$(date +%s 2>/dev/null || echo 0)" 'BEGIN {
+		# POSIX fallback uses file mtime via find if available; keep simple
+		print d
+	}')
+	find "$DATA_DIR/days" -type f -name '*.json' -mtime "+$RETENTION_DAYS" -delete 2>/dev/null || true
+}
+
+awk_flush_day() {
+	day=$1
+	if [ -s "$STATS_FILE" ] && [ -n "$day" ]; then
+		cp "$STATS_FILE" "$DATA_DIR/days/$day.json.tmp" 2>/dev/null \
+			&& mv "$DATA_DIR/days/$day.json.tmp" "$DATA_DIR/days/$day.json" 2>/dev/null || true
+		LAST_FLUSH=$(date +%s 2>/dev/null || echo 0)
+	fi
+}
+
+trap 'awk_flush_day "$CUR_DAY"; rm -f "$PID_FILE" "$CONN_TMP" "$STATE_DIR/stats.json.tmp" "$STATE_DIR/state.tsv.tmp"; exit 0' INT TERM EXIT
+
+awk_sample_once() {
+	now=$(date +%s 2>/dev/null || echo 0)
+	today=$(date +%Y-%m-%d 2>/dev/null || echo 1970-01-01)
+
+	if [ -f "$RESET_FLAG" ]; then
+		scope=$(cat "$RESET_FLAG" 2>/dev/null)
+		rm -f "$RESET_FLAG" "$AWK_STATE"
+		if [ "$scope" = "all" ]; then
+			rm -f "$DATA_DIR/days/"*.json 2>/dev/null || true
+		else
+			rm -f "$DATA_DIR/days/$today.json" 2>/dev/null || true
+		fi
+		LAST_FLUSH=0
+	fi
+
+	if [ "$today" != "$CUR_DAY" ]; then
+		awk_flush_day "$CUR_DAY"
+		CUR_DAY="$today"
+		# Keep only SEEN lines from previous state across midnight
+		if [ -f "$AWK_STATE" ]; then
+			grep '^SEEN	' "$AWK_STATE" > "$AWK_STATE.mid" 2>/dev/null || : > "$AWK_STATE.mid"
+			mv "$AWK_STATE.mid" "$AWK_STATE"
+		fi
+		awk_prune_days
+		LAST_FLUSH=0
+	fi
+
+	src_mode="mihomo"
+	if mihomo_fetch /connections > "$CONN_TMP" && grep -q '"connections"' "$CONN_TMP" 2>/dev/null; then
+		src_mode="mihomo"
+	else
+		src_mode="conntrack"
+		if [ -r /proc/net/nf_conntrack ]; then
+			cp /proc/net/nf_conntrack "$CONN_TMP" 2>/dev/null || : > "$CONN_TMP"
+		elif [ -r /proc/net/ip_conntrack ]; then
+			cp /proc/net/ip_conntrack "$CONN_TMP" 2>/dev/null || : > "$CONN_TMP"
+		else
+			: > "$CONN_TMP"
+		fi
+	fi
+
+	[ -f "$AWK_STATE" ] || : > "$AWK_STATE"
+
+	awk -v now="$now" -v today="$today" -v retention="$RETENTION_DAYS" -v interval="$INTERVAL" -v src_mode="$src_mode" \
+		-v state_in="$AWK_STATE" -v state_out="$AWK_STATE.tmp" -v json_out="$STATS_FILE.tmp" \
+		-v max_dom="$MAX_DOMAINS" '
+	function tclean(s) { gsub(/[\t\r\n]/, " ", s); return s }
+	function jesc(s) {
+		gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/\t/, "\\t", s); gsub(/\r/, "\\r", s); gsub(/\n/, "\\n", s)
+		return s
+	}
+	function is_fake(ip) { return (ip ~ /^198\.1[89]\./) }
+	function is_lan(ip) {
+		return (ip ~ /^127\./ || ip ~ /^10\./ || ip ~ /^192\.168\./ || ip ~ /^169\.254\./ \
+			|| ip ~ /^172\.(1[6-9]|2[0-9]|3[0-1])\./ || ip ~ /^100\.(6[4-9]|[7-9][0-9]|1[0-2][0-9])\./)
+	}
+	function is_noise(ip) { return (ip ~ /^224\./ || ip ~ /^239\./ || ip == "255.255.255.255" || ip == "0.0.0.0") }
+	function classify_mode(leaf,    u) {
+		u = toupper(leaf)
+		if (u == "" || u == "DIRECT" || u == "COMPATIBLE" || u == "PASS") return "direct"
+		if (substr(u, 1, 6) == "REJECT") return "reject"
+		return "proxy"
+	}
+	function read_jstr(s, p,    len, i, ch, out) {
+		len = length(s); out = ""; i = p + 1
+		while (i <= len) {
+			ch = substr(s, i, 1)
+			if (ch == "\\") {
+				i++; ch = substr(s, i, 1)
+				if (ch == "n") out = out "\n"
+				else if (ch == "t") out = out "\t"
+				else if (ch == "r") out = out "\r"
+				else out = out ch
+			} else if (ch == "\"") { j_val = out; return i + 1 }
+			else out = out ch
+			i++
+		}
+		j_val = out; return i
+	}
+	function skip_ws(s, p,    len, ch) {
+		len = length(s)
+		while (p <= len) { ch = substr(s, p, 1); if (ch != " " && ch != "\t" && ch != "\n" && ch != "\r") break; p++ }
+		return p
+	}
+	function read_jnum(s, p,    len, i, ch) {
+		len = length(s); i = p
+		while (i <= len) { ch = substr(s, i, 1); if (ch ~ /[0-9eE.+-]/) i++; else break }
+		j_val = substr(s, p, i - p) + 0; return i
+	}
+	function skip_jval(s, p,    len, ch, d) {
+		p = skip_ws(s, p); len = length(s); ch = substr(s, p, 1)
+		if (ch == "\"") return read_jstr(s, p)
+		if (ch == "{" || ch == "[") {
+			d = 0
+			while (p <= len) {
+				ch = substr(s, p, 1)
+				if (ch == "\"") { p = read_jstr(s, p); continue }
+				if (ch == "{" || ch == "[") d++
+				else if (ch == "}" || ch == "]") { d--; if (d == 0) return p + 1 }
+				p++
+			}
+			return p
+		}
+		while (p <= len) {
+			ch = substr(s, p, 1)
+			if (ch == "," || ch == "}" || ch == "]" || ch == " " || ch == "\t" || ch == "\n" || ch == "\r") break
+			p++
+		}
+		return p
+	}
+	function parse_metadata(s, p,    len, ch, k) {
+		len = length(s); p = skip_ws(s, p)
+		if (substr(s, p, 1) != "{") return skip_jval(s, p)
+		p++
+		while (p <= len) {
+			p = skip_ws(s, p); ch = substr(s, p, 1)
+			if (ch == "}") return p + 1
+			if (ch == ",") { p++; continue }
+			if (ch != "\"") break
+			p = read_jstr(s, p); k = j_val; p = skip_ws(s, p)
+			if (substr(s, p, 1) == ":") p++
+			p = skip_ws(s, p)
+			if ((k == "host" || k == "sourceIP" || k == "destinationIP") && substr(s, p, 1) == "\"") {
+				p = read_jstr(s, p)
+				if (k == "host") c_host = j_val
+				else if (k == "sourceIP") c_src = j_val
+				else if (k == "destinationIP") c_dst = j_val
+			} else p = skip_jval(s, p)
+		}
+		return p
+	}
+	function parse_chains(s, p,    len, ch, idx) {
+		len = length(s); p = skip_ws(s, p)
+		if (substr(s, p, 1) != "[") return skip_jval(s, p)
+		p++; idx = 0
+		while (p <= len) {
+			p = skip_ws(s, p); ch = substr(s, p, 1)
+			if (ch == "]") return p + 1
+			if (ch == ",") { p++; continue }
+			if (ch == "\"") { p = read_jstr(s, p); if (idx == 0) c_chain = j_val; idx++ }
+			else p = skip_jval(s, p)
+		}
+		return p
+	}
+	function record_conn(id, host, dst, src, chain, rule, cur_up, cur_down,    is_ip, mode, is_new, dup, ddown, dk, h) {
+		if (id == "") return
+		active_conns++
+		is_new = !(id in prev_seen_up)
+		if (is_first) { dup = 0; ddown = 0 }
+		else if (is_new) { dup = cur_up; ddown = cur_down }
+		else {
+			dup = (cur_up >= prev_seen_up[id]) ? (cur_up - prev_seen_up[id]) : cur_up
+			ddown = (cur_down >= prev_seen_dn[id]) ? (cur_down - prev_seen_dn[id]) : cur_down
+		}
+		cur_seen_up[id] = cur_up; cur_seen_dn[id] = cur_down
+		if (is_new && !is_first) seen_conns++
+
+		h = tolower(host); gsub(/^[ \t]+|[ \t]+$/, "", h)
+		if (length(h) > 1 && substr(h, length(h), 1) == ".") h = substr(h, 1, length(h) - 1)
+		if (h != "") is_ip = 0; else { h = (dst != "" ? dst : "unknown"); is_ip = 1 }
+		mode = classify_mode(chain)
+		if (chain == "") chain = (mode == "direct" ? "DIRECT" : "PROXY")
+
+		if (mode == "proxy") { proxy_down += ddown; proxy_up += dup; tick_p_down += ddown; tick_p_up += dup }
+		else if (mode == "direct") { direct_down += ddown; direct_up += dup; tick_d_down += ddown; tick_d_up += dup }
+		else { reject_down += ddown; reject_up += dup }
+
+		dk = h SUBSEP mode
+		if (!(dk in dom_down)) { dom_host[dk] = h; dom_is_ip[dk] = is_ip; dom_mode[dk] = mode; dom_down[dk] = 0; dom_up[dk] = 0; dom_conns[dk] = 0 }
+		dom_down[dk] += ddown; dom_up[dk] += dup; dom_rx[dk] += ddown / dt; dom_tx[dk] += dup / dt; dom_act[dk]++
+		if (is_new && !is_first) dom_conns[dk]++
+		if (rule != "") dom_rule[dk] = rule
+		if (chain != "") dom_chain[dk] = chain
+		if (src != "") dom_src[dk] = src
+		dom_last[dk] = now
+
+		if (src != "") {
+			if (!(src in cli_conns)) { cli_pd[src] = 0; cli_pu[src] = 0; cli_dd[src] = 0; cli_du[src] = 0; cli_conns[src] = 0; cli_top[src] = h; cli_top_v[src] = 0 }
+			if (mode == "proxy") {
+				cli_pd[src] += ddown; cli_pu[src] += dup; cli_rx[src] += ddown / dt; cli_tx[src] += dup / dt
+				ch_k = src SUBSEP h; cli_h[ch_k] += ddown + dup
+				if (cli_h[ch_k] >= cli_top_v[src]) { cli_top_v[src] = cli_h[ch_k]; cli_top[src] = h }
+			} else if (mode == "direct") { cli_dd[src] += ddown; cli_du[src] += dup }
+			cli_act[src]++; if (is_new && !is_first) cli_conns[src]++
+		}
+		if (!(chain in chn_down)) { chn_mode[chain] = mode; chn_down[chain] = 0; chn_up[chain] = 0; chn_conns[chain] = 0 }
+		chn_down[chain] += ddown; chn_up[chain] += dup; chn_rx[chain] += ddown / dt; chn_tx[chain] += dup / dt
+		chn_act[chain]++; if (is_new && !is_first) chn_conns[chain]++
+	}
+	function parse_conn_obj(s, p,    len, ch, k, rp) {
+		len = length(s); p = skip_ws(s, p)
+		if (substr(s, p, 1) != "{") return skip_jval(s, p)
+		p++; c_id = ""; c_host = ""; c_dst = ""; c_src = ""; c_chain = ""; c_rule = ""; rp = ""; c_up = 0; c_down = 0
+		while (p <= len) {
+			p = skip_ws(s, p); ch = substr(s, p, 1)
+			if (ch == "}") {
+				if (rp != "") c_rule = (c_rule != "" ? c_rule "(" rp ")" : rp)
+				record_conn(c_id, c_host, c_dst, c_src, c_chain, c_rule, c_up, c_down)
+				return p + 1
+			}
+			if (ch == ",") { p++; continue }
+			if (ch != "\"") break
+			p = read_jstr(s, p); k = j_val; p = skip_ws(s, p)
+			if (substr(s, p, 1) == ":") p++
+			p = skip_ws(s, p)
+			if (k == "id") { p = read_jstr(s, p); c_id = j_val }
+			else if (k == "upload") { p = read_jnum(s, p); c_up = j_val }
+			else if (k == "download") { p = read_jnum(s, p); c_down = j_val }
+			else if (k == "rule") { p = read_jstr(s, p); c_rule = j_val }
+			else if (k == "rulePayload") { p = read_jstr(s, p); rp = j_val }
+			else if (k == "metadata") { p = parse_metadata(s, p) }
+			else if (k == "chains") { p = parse_chains(s, p) }
+			else p = skip_jval(s, p)
+		}
+		return p
+	}
+	function parse_mihomo(s,    len, p, ch, k) {
+		len = length(s); p = skip_ws(s, 1)
+		if (substr(s, p, 1) != "{") return
+		p++
+		while (p <= len) {
+			p = skip_ws(s, p); ch = substr(s, p, 1)
+			if (ch == "}" || ch == "") break
+			if (ch == ",") { p++; continue }
+			if (ch != "\"") break
+			p = read_jstr(s, p); k = j_val; p = skip_ws(s, p)
+			if (substr(s, p, 1) == ":") p++
+			p = skip_ws(s, p)
+			if (k == "downloadTotal") { p = read_jnum(s, p); cur_m_down = j_val }
+			else if (k == "uploadTotal") { p = read_jnum(s, p); cur_m_up = j_val }
+			else if (k == "memory") { p = read_jnum(s, p); cur_mem = j_val }
+			else if (k == "connections") {
+				if (substr(s, p, 1) == "[") {
+					p++
+					while (p <= len) {
+						p = skip_ws(s, p); ch = substr(s, p, 1)
+						if (ch == "]") { p++; break }
+						if (ch == ",") { p++; continue }
+						p = parse_conn_obj(s, p)
+					}
+				} else p = skip_jval(s, p)
+			} else p = skip_jval(s, p)
+		}
+	}
+	BEGIN {
+		FS = "\t"
+		started_at = now; last_tick = 0; samples = 0
+		m_init = 0; prev_m_down = 0; prev_m_up = 0; m_down_total = 0; m_up_total = 0
+		proxy_down = 0; proxy_up = 0; direct_down = 0; direct_up = 0; reject_down = 0; reject_up = 0; seen_conns = 0
+		cur_m_down = 0; cur_m_up = 0; cur_mem = 0; raw_json = ""
+	}
+	FILENAME == state_in {
+		if ($1 == "META") {
+			started_at = $2 + 0; last_tick = $3 + 0; samples = $4 + 0
+			m_init = $5 + 0; prev_m_down = $6 + 0; prev_m_up = $7 + 0; m_down_total = $8 + 0; m_up_total = $9 + 0
+			proxy_down = $10 + 0; proxy_up = $11 + 0; direct_down = $12 + 0; direct_up = $13 + 0
+			reject_down = $14 + 0; reject_up = $15 + 0; seen_conns = $16 + 0
+		} else if ($1 == "SEEN") { prev_seen_up[$2] = $3 + 0; prev_seen_dn[$2] = $4 + 0 }
+		else if ($1 == "DOM") {
+			dk = $2 SUBSEP $3; dom_host[dk] = $2; dom_mode[dk] = $3; dom_is_ip[dk] = $4 + 0
+			dom_down[dk] = $5 + 0; dom_up[dk] = $6 + 0; dom_conns[dk] = $7 + 0
+			dom_rule[dk] = $8; dom_chain[dk] = $9; dom_src[dk] = $10; dom_last[dk] = $11 + 0
+		} else if ($1 == "CLI") {
+			cli_pd[$2] = $3 + 0; cli_pu[$2] = $4 + 0; cli_dd[$2] = $5 + 0; cli_du[$2] = $6 + 0
+			cli_conns[$2] = $7 + 0; cli_top[$2] = $8; cli_top_v[$2] = $9 + 0
+		} else if ($1 == "CHN") { chn_mode[$2] = $3; chn_down[$2] = $4 + 0; chn_up[$2] = $5 + 0; chn_conns[$2] = $6 + 0 }
+		else if ($1 == "TL") { tl_pd[$2] = $3 + 0; tl_pu[$2] = $4 + 0; tl_dd[$2] = $5 + 0; tl_du[$2] = $6 + 0 }
+		next
+	}
+	src_mode == "mihomo" { raw_json = raw_json $0 "\n"; next }
+	src_mode == "conntrack" {
+		if (!ct_init) {
+			ct_init = 1; dt = (last_tick > 0 && now > last_tick) ? (now - last_tick) : interval
+			if (dt < 1) dt = 1; is_first = (samples == 0)
+		}
+		n = split($0, f, /[ \t]+/)
+		proto = ""; src = ""; dst = ""; sport = ""; dport = ""; up = 0; dn = 0; got_src = 0; orig = 1; bi = 0
+		for (i = 1; i <= n; i++) {
+			t = f[i]
+			if (t == "tcp" || t == "udp" || t == "icmp") proto = t
+			else if (orig && substr(t, 1, 4) == "src=") { src = substr(t, 5); got_src = 1 }
+			else if (orig && got_src && substr(t, 1, 4) == "dst=") { dst = substr(t, 5) }
+			else if (orig && sport == "" && substr(t, 1, 6) == "sport=") { sport = substr(t, 7) }
+			else if (orig && dport == "" && substr(t, 1, 6) == "dport=") { dport = substr(t, 7); orig = 0 }
+			else if (substr(t, 1, 6) == "bytes=") { v = substr(t, 7) + 0; if (bi == 0) up = v; else if (bi == 1) dn = v; bi++ }
+		}
+		if (proto == "" || src == "" || dst == "" || is_noise(src) || is_noise(dst)) next
+		fake = is_fake(dst)
+		if (!fake && is_lan(src) && is_lan(dst)) next
+		if (!fake && !is_lan(src) && !is_lan(dst)) next
+		record_conn(proto ":" src ":" sport ">" dst ":" dport, "", dst, src, fake ? "Fake-IP" : "DIRECT", fake ? "Fake-IP" : "Conntrack", up, dn)
+	}
+	END {
+		dt = (last_tick > 0 && now > last_tick) ? (now - last_tick) : interval
+		if (dt < 1) dt = 1
+		is_first = (samples == 0)
+		active_conns = 0 + active_conns
+		tick_p_down = 0 + tick_p_down; tick_p_up = 0 + tick_p_up; tick_d_down = 0 + tick_d_down; tick_d_up = 0 + tick_d_up
+		if (src_mode == "mihomo" && raw_json != "") {
+			parse_mihomo(raw_json)
+			if (!m_init) { m_init = 1; prev_m_down = cur_m_down; prev_m_up = cur_m_up }
+			else {
+				dmd = (cur_m_down >= prev_m_down) ? (cur_m_down - prev_m_down) : cur_m_down
+				dmu = (cur_m_up >= prev_m_up) ? (cur_m_up - prev_m_up) : cur_m_up
+				m_down_total += dmd; m_up_total += dmu; prev_m_down = cur_m_down; prev_m_up = cur_m_up
+			}
+		}
+		samples++; last_tick = now
+		bk = int(now / 60) * 60
+		tl_pd[bk] += tick_p_down; tl_pu[bk] += tick_p_up; tl_dd[bk] += tick_d_down; tl_du[bk] += tick_d_up
+		cutoff = bk - 3600
+		for (k in tl_pd) if (k + 0 < cutoff) { delete tl_pd[k]; delete tl_pu[k]; delete tl_dd[k]; delete tl_du[k] }
+
+		dcnt = 0; for (dk in dom_down) dcnt++
+		while (dcnt > max_dom) {
+			min_k = ""; min_v = -1
+			for (dk in dom_down) {
+				if (dom_host[dk] == "(其他低流量域名)" || dom_act[dk] > 0) continue
+				v = dom_down[dk] + dom_up[dk]
+				if (min_k == "" || v < min_v) { min_k = dk; min_v = v }
+			}
+			if (min_k == "") break
+			ok = "(其他低流量域名)" SUBSEP dom_mode[min_k]
+			if (!(ok in dom_down)) { dom_host[ok] = "(其他低流量域名)"; dom_mode[ok] = dom_mode[min_k]; dom_is_ip[ok] = 0; dom_down[ok] = 0; dom_up[ok] = 0; dom_conns[ok] = 0; dom_last[ok] = dom_last[min_k] }
+			dom_down[ok] += dom_down[min_k]; dom_up[ok] += dom_up[min_k]; dom_conns[ok] += dom_conns[min_k]
+			delete dom_down[min_k]; delete dom_up[min_k]; delete dom_host[min_k]; delete dom_mode[min_k]; delete dom_is_ip[min_k]; delete dom_conns[min_k]
+			dcnt--
+		}
+
+		printf "META\t%.0f\t%.0f\t%.0f\t%d\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n", \
+			started_at, last_tick, samples, m_init, prev_m_down, prev_m_up, m_down_total, m_up_total, \
+			proxy_down, proxy_up, direct_down, direct_up, reject_down, reject_up, seen_conns > state_out
+		for (id in cur_seen_up) printf "SEEN\t%s\t%.0f\t%.0f\n", id, cur_seen_up[id], cur_seen_dn[id] > state_out
+		for (dk in dom_down) printf "DOM\t%s\t%s\t%d\t%.0f\t%.0f\t%.0f\t%s\t%s\t%s\t%.0f\n", tclean(dom_host[dk]), dom_mode[dk], dom_is_ip[dk]+0, dom_down[dk], dom_up[dk], dom_conns[dk]+0, tclean(dom_rule[dk]), tclean(dom_chain[dk]), tclean(dom_src[dk]), dom_last[dk]+0 > state_out
+		for (c in cli_conns) printf "CLI\t%s\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%s\t%.0f\n", tclean(c), cli_pd[c], cli_pu[c], cli_dd[c], cli_du[c], cli_conns[c], tclean(cli_top[c]), cli_top_v[c] > state_out
+		for (ch in chn_down) printf "CHN\t%s\t%s\t%.0f\t%.0f\t%.0f\n", tclean(ch), chn_mode[ch], chn_down[ch], chn_up[ch], chn_conns[ch] > state_out
+		for (k in tl_pd) printf "TL\t%s\t%.0f\t%.0f\t%.0f\t%.0f\n", k, tl_pd[k], tl_pu[k], tl_dd[k], tl_du[k] > state_out
+		close(state_out)
+
+		printf "{\"ok\":true,\"version\":3,\"engine\":\"awk\",\"source\":\"%s\",\"running\":true,\"range\":\"today\",\"date\":\"%s\",\"days_count\":1,\"retention_days\":%d,\"interval\":%d,\"started_at\":%.0f,\"updated_at\":%.0f,\"samples\":%.0f,", \
+			src_mode, today, retention, interval, started_at, now, samples > json_out
+		printf "\"totals\":{\"proxy_down\":%.0f,\"proxy_up\":%.0f,\"direct_down\":%.0f,\"direct_up\":%.0f,\"reject_down\":%.0f,\"reject_up\":%.0f,\"mihomo_down\":%.0f,\"mihomo_up\":%.0f,\"active_conns\":%d,\"seen_conns\":%.0f,\"proxy_rx_bps\":%.0f,\"proxy_tx_bps\":%.0f,\"direct_rx_bps\":%.0f,\"direct_tx_bps\":%.0f,\"memory\":%.0f},", \
+			proxy_down, proxy_up, direct_down, direct_up, reject_down, reject_up, m_down_total, m_up_total, \
+			active_conns, seen_conns, tick_p_down / dt, tick_p_up / dt, tick_d_down / dt, tick_d_up / dt, cur_mem > json_out
+		printf "\"domains\":[" > json_out; first = 1
+		for (dk in dom_down) {
+			if (!first) printf "," > json_out; first = 0
+			printf "{\"host\":\"%s\",\"is_ip\":%s,\"mode\":\"%s\",\"down\":%.0f,\"up\":%.0f,\"rx_bps\":%.0f,\"tx_bps\":%.0f,\"conns\":%.0f,\"active\":%d,\"rule\":\"%s\",\"chain\":\"%s\",\"src\":\"%s\",\"last_seen\":%.0f}", \
+				jesc(dom_host[dk]), dom_is_ip[dk] ? "true" : "false", dom_mode[dk], dom_down[dk], dom_up[dk], dom_rx[dk]+0, dom_tx[dk]+0, dom_conns[dk]+0, dom_act[dk]+0, jesc(dom_rule[dk]), jesc(dom_chain[dk]), jesc(dom_src[dk]), dom_last[dk]+0 > json_out
+		}
+		printf "],\"clients\":[" > json_out; first = 1
+		for (c in cli_conns) {
+			if (!first) printf "," > json_out; first = 0
+			printf "{\"ip\":\"%s\",\"proxy_down\":%.0f,\"proxy_up\":%.0f,\"direct_down\":%.0f,\"direct_up\":%.0f,\"rx_bps\":%.0f,\"tx_bps\":%.0f,\"conns\":%.0f,\"active\":%d,\"top_host\":\"%s\"}", \
+				jesc(c), cli_pd[c], cli_pu[c], cli_dd[c], cli_du[c], cli_rx[c]+0, cli_tx[c]+0, cli_conns[c]+0, cli_act[c]+0, jesc(cli_top[c]) > json_out
+		}
+		printf "],\"chains\":[" > json_out; first = 1
+		for (ch in chn_down) {
+			if (!first) printf "," > json_out; first = 0
+			printf "{\"name\":\"%s\",\"mode\":\"%s\",\"down\":%.0f,\"up\":%.0f,\"rx_bps\":%.0f,\"tx_bps\":%.0f,\"conns\":%.0f,\"active\":%d}", \
+				jesc(ch), chn_mode[ch], chn_down[ch], chn_up[ch], chn_rx[ch]+0, chn_tx[ch]+0, chn_conns[ch]+0, chn_act[ch]+0 > json_out
+		}
+		printf "],\"timeline\":[" > json_out
+		tn = 0; for (k in tl_pd) { tn++; tk[tn] = k + 0 }
+		for (i = 2; i <= tn; i++) { val = tk[i]; j = i - 1; while (j >= 1 && tk[j] > val) { tk[j+1] = tk[j]; j-- }; tk[j+1] = val }
+		for (i = 1; i <= tn; i++) { k = tk[i]; if (i > 1) printf "," > json_out; printf "[%.0f,%.0f,%.0f,%.0f,%.0f]", k, tl_pd[k], tl_pu[k], tl_dd[k], tl_du[k] > json_out }
+		printf "],\"daily\":[[\"%s\",%.0f,%.0f,%.0f,%.0f]]}\n", today, proxy_down, proxy_up, direct_down, direct_up > json_out
+		close(json_out)
+	}
+	' "$AWK_STATE" "$CONN_TMP"
+
+	[ -s "$AWK_STATE.tmp" ] && mv "$AWK_STATE.tmp" "$AWK_STATE"
+	[ -s "$STATS_FILE.tmp" ] && mv "$STATS_FILE.tmp" "$STATS_FILE"
+
+	if [ "$LAST_FLUSH" = "0" ] || [ $((now - LAST_FLUSH)) -ge "$FLUSH_INTERVAL" ]; then
+		awk_flush_day "$today"
+	fi
+}
+
+RUN_ONCE=0
+[ "${1:-}" = "--once" ] && RUN_ONCE=1
+
+if can_use_ucode; then
+	run_ucode_engine
+fi
+
+awk_prune_days
+if [ "$RUN_ONCE" = "1" ]; then
+	awk_sample_once
+	awk_flush_day "$CUR_DAY"
+	exit 0
+fi
+
+while :; do
+	awk_sample_once
+	sleep "$INTERVAL"
+done

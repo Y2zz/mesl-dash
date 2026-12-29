@@ -21,6 +21,7 @@
       --ok: #34d399;
       --warn: #fbbf24;
       --fake: #fb923c;
+      --purple: #a78bfa;
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; }
@@ -31,6 +32,8 @@
       width: 220px; flex-shrink: 0; background: var(--sidebar); display: flex; flex-direction: column;
       border-right: 1px solid #1e293b; padding: 16px 10px;
     }
+    .backdrop { display: none; position: fixed; inset: 0; background: rgba(2,6,23,.65); z-index: 15; }
+    .backdrop.is-open { display: block; }
     .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
     .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, #38bdf8, #818cf8); color: #0f172a; display: grid; place-items: center; font-weight: 700; }
     .brand-name { font-weight: 650; letter-spacing: .02em; }
@@ -41,76 +44,117 @@
     .nav-link:hover { background: var(--sidebar-hover); color: var(--text); }
     .nav-link.is-active { color: var(--primary); background: linear-gradient(90deg, rgba(56,189,248,.18), rgba(56,189,248,.06)); }
     .nav-link.is-active::before { content: ""; position: absolute; left: 0; top: 20%; height: 60%; width: 3px; border-radius: 0 2px 2px 0; background: var(--primary); box-shadow: 0 0 8px rgba(56,189,248,.6); }
-    .sidebar-foot { font-size: 11px; color: var(--muted); padding: 10px 12px 4px; word-break: break-all; }
+    .sidebar-foot { font-size: 11px; color: var(--muted); padding: 10px 12px 4px; word-break: break-all; line-height: 1.5; }
     .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px 8px; }
-    .topbar h1 { margin: 0; font-size: 22px; font-weight: 650; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px 8px; flex-wrap: wrap; }
+    .topbar h1 { margin: 0; font-size: 21px; font-weight: 650; }
     .traffic { display: flex; align-items: center; gap: 14px; font-variant-numeric: tabular-nums; font-size: 13px; }
-    .up { color: var(--up); } .down { color: var(--down); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+    .up { color: var(--up); } .down { color: var(--down); } .ok { color: var(--ok); } .warn { color: var(--warn); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; flex-shrink: 0; }
     .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,.2); }
-    .content { flex: 1; overflow: auto; padding: 8px 20px 24px; }
+    .content { flex: 1; overflow: auto; padding: 8px 20px 28px; }
     .page { display: none; } .page.is-on { display: block; }
+
     .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
-    @media (max-width: 1200px) { .stats { grid-template-columns: repeat(3, 1fr); } }
+    .stats-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+    @media (max-width: 1260px) { .stats { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 1020px) { .stats-4 { grid-template-columns: repeat(2, 1fr); } }
     @media (max-width: 720px) {
       .sidebar { display: none; }
-      .stats { grid-template-columns: repeat(2, 1fr); }
+      .stats, .stats-4 { grid-template-columns: repeat(2, 1fr); }
       .content { padding: 8px 12px 20px; }
     }
-    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); }
-    .stat:hover { transform: translateY(-2px); border-color: #475569; }
-    .stat .k { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
-    .stat .icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(56,189,248,.12); color: var(--primary); }
-    .stat .n { font-size: 22px; font-weight: 650; margin-top: 8px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-    .split { display: grid; grid-template-columns: 1.4fr .8fr; gap: 12px; margin-top: 12px; }
-    @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-    .card h2 { margin: 0 0 10px; font-size: 13px; color: var(--muted); font-weight: 600; }
+    .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); transition: border-color .15s; }
+    .stat:hover { border-color: #475569; }
+    .stat .k { color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .stat .n { font-size: 20px; font-weight: 650; margin-top: 6px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat .sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .split { display: grid; grid-template-columns: 1.45fr .95fr; gap: 12px; margin-top: 12px; }
+    .split-even { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+    @media (max-width: 980px) { .split, .split-even { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-width: 0; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .card h2 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
     .chart-card { padding-bottom: 10px; }
-    .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-    .chart-head h2 { margin: 0; }
-    .chart-legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); }
-    .chart-legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+    .chart-legend { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+    .chart-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
     .chart-legend .lg i { width: 10px; height: 3px; border-radius: 999px; display: block; }
-    .chart-legend .lg.down i { background: var(--down); box-shadow: 0 0 8px rgba(56,189,248,.45); }
-    .chart-legend .lg.up i { background: var(--up); box-shadow: 0 0 8px rgba(248,113,113,.4); }
-    .chart-window { font-variant-numeric: tabular-nums; }
-    .chart-stage { position: relative; height: 248px; border-radius: 12px; background: #0f172a; overflow: hidden; }
+    .chart-legend .lg.down i { background: var(--down); }
+    .chart-legend .lg.up i { background: var(--up); }
+    .chart-legend .lg.direct i { background: #64748b; }
+    .chart-stage { position: relative; height: 236px; border-radius: 12px; background: #0f172a; overflow: hidden; }
     .traffic-chart { width: 100%; height: 100%; display: block; }
     .chart-tip {
-      position: absolute; pointer-events: none; min-width: 128px;
+      position: absolute; pointer-events: none; min-width: 140px;
       background: #111827; color: var(--text); border: 1px solid var(--line);
       border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.45;
       box-shadow: 0 10px 28px rgba(0,0,0,.38); z-index: 2;
     }
     .chart-tip .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
-    .chart-tip .r { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+    .chart-tip .r { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
     .chart-tip .r span:first-child { color: var(--muted); }
-    .iface-row, .proxy-row { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #293548; font-size: 13px; }
-    .tag { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; font-size: 11px; color: var(--muted); }
+
+    .iface-row, .proxy-row, .diag-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 6px; border-bottom: 1px solid #293548; font-size: 13px; border-radius: 6px; }
+    .iface-row:last-child, .proxy-row:last-child, .diag-row:last-child { border-bottom: none; }
+    .iface-row.is-pick { background: rgba(56,189,248,.09); }
+    .iface-row[data-iface] { cursor: pointer; }
+    .iface-row[data-iface]:hover { background: rgba(148,163,184,.08); }
+
+    .top-item { padding: 7px 0; border-bottom: 1px solid #293548; }
+    .top-item:last-child { border-bottom: none; }
+    .top-item-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+    .top-item-host { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .top-item-val { font-variant-numeric: tabular-nums; font-size: 12.5px; white-space: nowrap; color: var(--text); }
+    .bar-track { height: 5px; border-radius: 999px; background: #0f172a; overflow: hidden; margin-top: 5px; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #818cf8); min-width: 2px; }
+    .bar-fill.direct { background: #64748b; }
+
+    .tag { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; font-size: 11px; color: var(--muted); white-space: nowrap; }
     .tag.fake { color: var(--fake); border-color: #7c3f12; }
     .tag.proxy { color: var(--primary); border-color: #0369a1; }
+    .tag.ok { color: var(--ok); border-color: #065f46; }
+    .tag.warn { color: var(--warn); border-color: #854d0e; }
+    .tag.reject { color: var(--up); border-color: #9f1239; }
+
+    .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 2px; gap: 2px; }
+    .seg button { background: transparent; border: none; color: var(--muted); padding: 5px 10px; border-radius: 7px; cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+    .seg button:hover { color: var(--text); }
+    .seg button.is-on { background: var(--card); color: var(--primary); font-weight: 600; }
+
     .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-    input[type=text], select { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+    input[type=text], select { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 7px 10px; min-width: 0; font-size: 13px; }
     input[type=text]:focus, select:focus { outline: 2px solid rgba(56,189,248,.35); border-color: var(--primary); }
-    .btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+    .btn { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; cursor: pointer; font-size: 13px; white-space: nowrap; }
     .btn:hover { border-color: var(--primary); color: var(--primary); }
+    .btn.is-active { border-color: var(--primary); color: var(--primary); background: rgba(56,189,248,.12); }
     .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: transparent; font-weight: 650; }
+    .btn.danger:hover { border-color: var(--up); color: var(--up); }
+    .btn-xs { padding: 3px 7px; font-size: 11.5px; border-radius: 7px; }
+    .link-btn { background: none; border: none; color: var(--primary); cursor: pointer; padding: 0; font-size: 12px; }
+    .link-btn:hover { text-decoration: underline; }
+
     .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #1e293b; font-size: 12.5px; white-space: nowrap; }
-    th { position: sticky; top: 0; background: #172033; color: var(--muted); font-weight: 550; cursor: pointer; user-select: none; }
-    th[data-group].is-group { color: var(--primary); }
+    th { position: sticky; top: 0; background: #172033; color: var(--muted); font-weight: 550; cursor: pointer; user-select: none; z-index: 1; }
+    th.no-sort { cursor: default; }
+    th[data-group].is-group, th.is-sort { color: var(--primary); }
     tr:hover td { background: #172033; }
     tr.group-row { cursor: pointer; }
     tr.group-row td { background: #152033; font-weight: 600; border-bottom-color: #334155; }
     tr.group-row:hover td { background: #1b2a44; }
+    tr.sub-row td { background: #0d1526; font-size: 12px; color: #cbd5e1; }
+    tr.sub-row td:first-child { padding-left: 28px; }
     .chev { display: inline-block; width: 1.1em; transition: transform .15s; }
     .chev.is-closed { transform: rotate(-90deg); }
-    td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    td.host { font-weight: 550; }
+    td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    td.host { font-weight: 550; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+    .share-cell { min-width: 150px; }
+    .share-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+    .share-pct { color: var(--muted); font-size: 11.5px; }
     .empty { color: var(--muted); padding: 28px; text-align: center; }
+
     .verdict { margin-top: 12px; padding: 12px; border-radius: 12px; background: #172033; border: 1px solid var(--line); }
     .verdict b { display: block; margin-bottom: 4px; }
     .v-fake-ip, .v-firewall-hijack { border-color: #9a3412; background: #2a1a10; }
@@ -120,46 +164,53 @@
     .chip { background: #0f172a; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .chip.fake { color: var(--fake); }
     .hint { color: var(--muted); font-size: 12px; }
-    .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+    .code-box { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #0f172a; border: 1px solid #1e293b; font-size: 11.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; max-height: 110px; overflow: auto; }
+    .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
     .now { color: var(--primary); font-weight: 650; }
     .menu { display: none; }
     @media (max-width: 720px) {
       .menu { display: inline-flex; }
-      .sidebar.is-open { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 20; }
+      .sidebar.is-open { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 20; box-shadow: 12px 0 36px rgba(0,0,0,.5); }
     }
   </style>
 </head>
 <body>
+  <div class="backdrop" id="backdrop"></div>
   <div class="shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="logo">M</div>
-        <div><div class="brand-name">MESL</div><div class="brand-sub">观察面板</div></div>
+        <div><div class="brand-name">MESL</div><div class="brand-sub">流量观察面板</div></div>
       </div>
       <nav class="nav" id="nav">
         <a href="#overview" class="nav-link is-active" data-page="overview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1v-10.5z"/></svg>
           概览
         </a>
+        <a href="#traffic" class="nav-link" data-page="traffic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20v-4"/></svg>
+          流量统计
+        </a>
+        <a href="#connections" class="nav-link" data-page="connections">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7h.01M17 7h.01M7 17h.01M17 17h.01"/><path d="M8 7h8M7 8v8M16 8v8M8 17h8"/></svg>
+          活跃连接
+        </a>
         <a href="#proxies" class="nav-link" data-page="proxies">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-          代理
+          代理组
         </a>
         <a href="#rules" class="nav-link" data-page="rules">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
           规则
         </a>
-        <a href="#connections" class="nav-link" data-page="connections">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7h.01M17 7h.01M7 17h.01M17 17h.01"/><path d="M8 7h8M7 8v8M16 8v8M8 17h8"/></svg>
-          连接
-        </a>
         <a href="#lookup" class="nav-link" data-page="lookup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3-3"/></svg>
-          查询
+          域名查询
         </a>
       </nav>
-      <div class="sidebar-foot" id="endpoint">未连接</div>
+      <div class="sidebar-foot" id="endpoint">连接中…</div>
     </aside>
+
     <section class="main">
       <header class="topbar">
         <div style="display:flex;align-items:center;gap:10px">
@@ -167,63 +218,172 @@
           <h1 id="page-title">概览</h1>
         </div>
         <div class="traffic">
+          <span class="hint" id="rate-src"></span>
           <span class="up" id="up-rate">↑ 0 B/s</span>
           <span class="down" id="down-rate">↓ 0 B/s</span>
-          <span class="dot" id="dot"></span>
+          <span class="dot" id="dot" title="连接状态"></span>
         </div>
       </header>
+
       <div class="content">
+        <!-- OVERVIEW -->
         <section class="page is-on" id="page-overview">
           <div class="stats">
-            <div class="stat"><div class="k"><span class="icon">↑</span>上传</div><div class="n up" id="ov-up">—</div></div>
-            <div class="stat"><div class="k"><span class="icon">↓</span>下载</div><div class="n down" id="ov-down">—</div></div>
-            <div class="stat"><div class="k">上传总量</div><div class="n" id="ov-up-total">—</div></div>
-            <div class="stat"><div class="k">下载总量</div><div class="n" id="ov-down-total">—</div></div>
-            <div class="stat"><div class="k">活跃连接</div><div class="n" id="ov-conns">—</div></div>
-            <div class="stat"><div class="k">DNS 劫持</div><div class="n" id="ov-dns">—</div></div>
+            <div class="stat">
+              <div class="k"><span>实时下载</span><span id="ov-rate-badge" class="tag">—</span></div>
+              <div class="n down" id="ov-down">—</div>
+              <div class="sub" id="ov-down-sub">等待采样</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>实时上传</span></div>
+              <div class="n up" id="ov-up">—</div>
+              <div class="sub" id="ov-up-sub">等待采样</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>代理累计消耗</span><span id="ov-proxy-pct" class="tag proxy">—</span></div>
+              <div class="n" id="ov-proxy-total">—</div>
+              <div class="sub" id="ov-proxy-sub">仅计入代理出站</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>连接（活跃 / 累计）</span></div>
+              <div class="n" id="ov-conns">—</div>
+              <div class="sub" id="ov-conns-sub">含已关闭连接</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>DNS 劫持</span><span id="ov-dns-src" class="tag">—</span></div>
+              <div class="n" id="ov-dns">—</div>
+              <div class="sub" id="ov-dns-sub">—</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>后台采集器</span><span id="ov-col-eng" class="tag">—</span></div>
+              <div class="n" id="ov-col-state">—</div>
+              <div class="sub" id="ov-col-sub">—</div>
+            </div>
           </div>
+
           <div class="split">
             <div class="card chart-card">
-              <div class="chart-head">
+              <div class="card-head">
                 <h2>流量走势</h2>
-                <div class="chart-legend">
-                  <span class="lg down"><i></i>下载</span>
-                  <span class="lg up"><i></i>上传</span>
-                  <span class="chart-window" id="chart-window">近 3 分钟</span>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <div class="chart-legend" id="chart-legend">
+                    <span class="lg down"><i></i>下载</span>
+                    <span class="lg up"><i></i>上传</span>
+                  </div>
+                  <div class="seg" id="chart-mode-seg">
+                    <button type="button" class="is-on" data-cmode="live">近 3 分钟</button>
+                    <button type="button" data-cmode="hour">近 1 小时</button>
+                    <button type="button" data-cmode="daily">近 90 天</button>
+                  </div>
                 </div>
               </div>
               <div class="chart-stage" id="chart-stage">
-                <svg class="traffic-chart" id="spark" role="img" aria-label="上传与下载速率走势"></svg>
+                <svg class="traffic-chart" id="spark" role="img" aria-label="流量走势图"></svg>
                 <div class="chart-tip" id="chart-tip" hidden></div>
               </div>
             </div>
             <div class="card">
-              <h2>网卡</h2>
-              <div id="ifaces"></div>
+              <div class="card-head">
+                <h2>代理流量消耗 Top 域名</h2>
+                <a href="#traffic" class="link-btn">查看完整榜单 →</a>
+              </div>
+              <div id="ov-top-domains"><div class="empty">正在累计流量…</div></div>
+            </div>
+          </div>
+
+          <div class="split-even">
+            <div class="card">
+              <div class="card-head">
+                <h2>网卡速率</h2>
+                <span class="hint">点击网卡可切换走势图数据源</span>
+              </div>
+              <div id="ifaces"><div class="empty">读取网卡…</div></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2>系统观测与诊断</h2>
+                <button class="btn btn-xs" type="button" id="refresh-diag">立即刷新</button>
+              </div>
+              <div id="diag-box"><div class="empty">读取系统状态…</div></div>
             </div>
           </div>
         </section>
-        <section class="page" id="page-proxies">
-          <div id="proxy-groups" class="groups"><div class="empty">读取代理组…</div></div>
-        </section>
-        <section class="page" id="page-rules">
-          <div class="toolbar">
-            <input id="rule-filter" type="text" placeholder="搜索类型 / 域名 / IP / 策略" style="flex:1;min-width:180px" />
-            <select id="rule-type"><option value="">全部类型</option></select>
-            <span class="hint" id="rule-meta"></span>
+
+        <!-- TRAFFIC ANALYTICS -->
+        <section class="page" id="page-traffic">
+          <div class="stats-4">
+            <div class="stat">
+              <div class="k"><span>MESL 代理总消耗</span><span id="tr-proxy-share" class="tag proxy">—</span></div>
+              <div class="n down" id="tr-proxy-total">—</div>
+              <div class="sub" id="tr-proxy-split">↓ — · ↑ —</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>直连（DIRECT）消耗</span></div>
+              <div class="n" id="tr-direct-total">—</div>
+              <div class="sub" id="tr-direct-split">↓ — · ↑ —</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>统计时长 & 归因覆盖率</span><span id="tr-coverage-tag" class="tag">—</span></div>
+              <div class="n" id="tr-duration">—</div>
+              <div class="sub" id="tr-coverage-sub">对照内核总流量</div>
+            </div>
+            <div class="stat">
+              <div class="k"><span>头号消耗域名（代理）</span><span id="tr-top1-pct" class="tag fake">—</span></div>
+              <div class="n" id="tr-top1-host" style="font-size:16px;padding-top:4px">—</div>
+              <div class="sub" id="tr-top1-val">—</div>
+            </div>
           </div>
+
+          <div class="toolbar">
+            <div class="seg" id="tr-range-seg">
+              <button type="button" class="is-on" data-trange="today">今天</button>
+              <button type="button" data-trange="7d">近 7 天</button>
+              <button type="button" data-trange="30d">近 30 天</button>
+              <button type="button" data-trange="90d">近 90 天</button>
+            </div>
+            <select id="tr-day" title="查看某一天明细"><option value="">按范围汇总</option></select>
+            <span class="hint" id="tr-range-info">数据持久化保留 90 天</span>
+            <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button class="btn" type="button" id="tr-export">导出 CSV</button>
+              <button class="btn danger" type="button" id="tr-reset">重置今日</button>
+              <button class="btn danger" type="button" id="tr-reset-all" title="清空全部 90 天历史统计">清空历史</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="seg" id="tr-view-seg">
+              <button type="button" class="is-on" data-tview="root">按根域名</button>
+              <button type="button" data-tview="domain">按完整域名</button>
+              <button type="button" data-tview="client">按设备 IP</button>
+              <button type="button" data-tview="chain">按出站节点</button>
+            </div>
+            <div class="seg" id="tr-mode-seg">
+              <button type="button" class="is-on" data-tmode="proxy">仅代理</button>
+              <button type="button" data-tmode="all">全部</button>
+              <button type="button" data-tmode="direct">仅直连</button>
+            </div>
+            <input id="tr-filter" type="text" placeholder="搜索域名 / 设备 / 规则 / 出站" style="flex:1;min-width:170px" />
+            <button class="btn" type="button" id="tr-only-active" title="只看当前有活跃连接或实时速率的项">仅看活跃</button>
+            <span class="hint" id="tr-meta"></span>
+          </div>
+
           <div class="table-wrap">
             <table>
-              <thead><tr><th>类型</th><th>内容</th><th>策略</th></tr></thead>
-              <tbody id="rules-body"><tr><td colspan="3" class="empty">读取规则…</td></tr></tbody>
+              <thead id="tr-head"></thead>
+              <tbody id="tr-body"><tr><td colspan="8" class="empty">正在读取流量统计…</td></tr></tbody>
             </table>
           </div>
+          <div class="hint" id="tr-footnote" style="margin-top:8px"></div>
         </section>
+
+        <!-- CONNECTIONS -->
         <section class="page" id="page-connections">
           <div class="toolbar">
-            <input id="filter" type="text" placeholder="过滤主机 / 源 / 规则 / 出站" style="flex:1;min-width:180px" />
+            <input id="filter" type="text" placeholder="过滤主机 / 源 / 规则 / 出站" style="flex:1;min-width:170px" />
             <select id="src-filter"><option value="">全部来源</option></select>
-            <button class="btn" type="button" id="only-fake">只看 Fake-IP</button>
+            <button class="btn" type="button" id="only-proxy">仅代理</button>
+            <button class="btn" type="button" id="only-fake">仅 Fake-IP</button>
+            <button class="btn" type="button" id="pause-conns">暂停刷新</button>
             <button class="btn" type="button" id="clear-group" hidden>取消分组</button>
             <span class="hint" id="conn-meta"></span>
           </div>
@@ -237,36 +397,161 @@
                   <th data-group="dst" title="点击按目标分组">目标</th>
                   <th data-group="rule" title="点击按规则分组">规则</th>
                   <th data-group="chains" title="点击按出站分组">出站</th>
+                  <th data-sort="speed" title="点击排序">实时速率</th>
                   <th data-sort="download" title="点击排序">下载</th>
                   <th data-sort="upload" title="点击排序">上传</th>
                 </tr>
               </thead>
-              <tbody id="conn-body"><tr><td colspan="8" class="empty">等待连接数据…</td></tr></tbody>
+              <tbody id="conn-body"><tr><td colspan="9" class="empty">等待连接数据…</td></tr></tbody>
             </table>
           </div>
         </section>
+
+        <!-- PROXIES -->
+        <section class="page" id="page-proxies">
+          <div class="toolbar">
+            <input id="proxy-filter" type="text" placeholder="搜索代理组或节点名称" style="flex:1;max-width:360px" />
+            <span class="hint" id="proxy-meta"></span>
+          </div>
+          <div id="proxy-groups" class="groups"><div class="empty">读取代理组…</div></div>
+        </section>
+
+        <!-- RULES -->
+        <section class="page" id="page-rules">
+          <div class="toolbar">
+            <input id="rule-filter" type="text" placeholder="搜索类型 / 域名 / IP / 策略" style="flex:1;min-width:180px" />
+            <select id="rule-type"><option value="">全部类型</option></select>
+            <span class="hint" id="rule-meta"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th class="no-sort">类型</th><th class="no-sort">内容</th><th class="no-sort">策略</th></tr></thead>
+              <tbody id="rules-body"><tr><td colspan="3" class="empty">读取规则…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- LOOKUP -->
         <section class="page" id="page-lookup">
-          <div class="card" style="max-width:720px">
-            <h2>识别域名是否被代理接管</h2>
+          <div class="card" style="max-width:760px">
+            <div class="card-head">
+              <h2>识别域名是否被代理接管</h2>
+            </div>
             <form id="lookup-form" class="toolbar">
-              <input id="domain" type="text" placeholder="例如 www.google.com" autocomplete="off" spellcheck="false" style="flex:1" />
+              <input id="domain" type="text" placeholder="例如 www.google.com 或 googlevideo.com" autocomplete="off" spellcheck="false" style="flex:1" />
               <button class="btn primary" type="submit">查询</button>
             </form>
+            <div class="hint">对比路由器本地 DNS（127.0.0.1）与公共 DNS（223.5.5.5），判断是否返回 Fake-IP 或被 53 端口劫持。</div>
             <div id="lookup-out"></div>
           </div>
         </section>
       </div>
     </section>
   </div>
+
   <script>
     const API = "/cgi-bin/mesl-dash";
-    const titles = { overview: "概览", proxies: "代理", rules: "规则", connections: "连接", lookup: "查询" };
-    let onlyFake = false, lastConns = [], lastRules = [], sortKey = "download", sortDesc = true;
-    let groupKey = "", collapsedGroups = {};
-    let prevTotals = null, spark = [], hoverIdx = -1;
+    const titles = {
+      overview: "概览",
+      traffic: "流量统计",
+      connections: "活跃连接",
+      proxies: "代理组",
+      rules: "规则",
+      lookup: "域名查询",
+    };
     const SPARK_MS = 3 * 60 * 1000;
+    const TWO_LEVEL_TLDS = new Set([
+      "co.uk", "org.uk", "ac.uk", "gov.uk",
+      "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+      "com.hk", "org.hk", "edu.hk",
+      "com.tw", "org.tw", "edu.tw", "idv.tw",
+      "co.jp", "ne.jp", "or.jp", "ac.jp",
+      "com.au", "net.au", "org.au",
+      "com.sg", "com.my", "co.kr", "com.br", "co.in", "com.mx"
+    ]);
     const $ = (id) => document.getElementById(id);
 
+    // App state
+    let curPage = "overview";
+    let lastStatus = null;
+    let lastTodayStats = null;
+    let lastViewStats = null;
+    let lastConns = [];
+    let lastRules = [];
+    let lastProxies = null;
+
+    // Interface rate diff state (browser-side, zero server race)
+    let prevIfaceSnap = null;
+    let lastIfaces = [];
+    let pickedIface = ""; // "" = auto (proxy -> collector -> wan)
+
+    // Chart state
+    let chartMode = "live"; // "live" | "hour" | "daily"
+    let spark = [];
+    let hoverIdx = -1;
+
+    // Traffic view state
+    let trRange = "today";  // "today" | "7d" | "30d" | "90d"
+    let trDay = "";         // "" or "YYYY-MM-DD"
+    let trView = "root";    // "root" | "domain" | "client" | "chain"
+    let trMode = "proxy";   // "proxy" | "all" | "direct"
+    let trOnlyActive = false;
+    let trSort = "total";   // "total" | "down" | "up" | "speed" | "conns"
+    let trDesc = true;
+    let expandedRoots = {};
+
+    function isViewingToday() {
+      if (trDay) return !!(lastTodayStats && lastTodayStats.date && trDay === lastTodayStats.date);
+      return trRange === "today";
+    }
+
+    // Connections view state
+    let onlyFake = false, onlyProxy = false, connsPaused = false;
+    let sortKey = "download", sortDesc = true;
+    let groupKey = "", collapsedGroups = {};
+    let prevConnBytes = new Map();
+    let prevConnTs = 0;
+
+    // Proxies expand state
+    let expandedProxyGroups = {};
+
+    // Foreground fallback accumulator (used only if router background collector is not running)
+    const FG_STORAGE_KEY = "mesl_dash_fg_v2";
+    let fgAcc = loadFgAcc();
+
+    function emptyFgAcc() {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        started_at: now, updated_at: now, samples: 0,
+        seen: {}, domains: {}, clients: {}, chains: {}, timeline: {},
+        mihomo_init: false, prev_md: 0, prev_mu: 0, m_down: 0, m_up: 0,
+        proxy_down: 0, proxy_up: 0, direct_down: 0, direct_up: 0, reject_down: 0, reject_up: 0,
+        seen_conns: 0, active_conns: 0,
+        proxy_rx_bps: 0, proxy_tx_bps: 0, direct_rx_bps: 0, direct_tx_bps: 0,
+        memory: 0, source: "mihomo"
+      };
+    }
+    function loadFgAcc() {
+      try {
+        const raw = localStorage.getItem(FG_STORAGE_KEY);
+        if (raw) {
+          const obj = JSON.parse(raw);
+          if (obj && obj.started_at && obj.domains) {
+            obj.seen = {}; // re-baseline open sockets after reload
+            return obj;
+          }
+        }
+      } catch (_) {}
+      return emptyFgAcc();
+    }
+    function saveFgAcc() {
+      try {
+        const copy = { ...fgAcc, seen: {} };
+        localStorage.setItem(FG_STORAGE_KEY, JSON.stringify(copy));
+      } catch (_) {}
+    }
+
+    // Format helpers
     function fmtBps(n) {
       n = Number(n) || 0;
       const abs = Math.abs(n);
@@ -277,89 +562,34 @@
     }
     function fmtBytes(n) {
       n = Number(n) || 0;
-      if (n < 1000) return n + " B";
+      if (n < 1000) return n.toFixed(0) + " B";
       if (n < 1e6) return (n / 1e3).toFixed(1) + " KB";
       if (n < 1e9) return (n / 1e6).toFixed(2) + " MB";
       return (n / 1e9).toFixed(2) + " GB";
     }
-    function esc(s) {
-      return String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    function fmtDuration(sec) {
+      sec = Math.max(0, Math.floor(Number(sec) || 0));
+      if (sec < 60) return sec + "秒";
+      const m = Math.floor(sec / 60);
+      if (m < 60) return m + "分" + (sec % 60 ? (sec % 60) + "秒" : "");
+      const h = Math.floor(m / 60);
+      if (h < 24) return h + "小时" + (m % 60) + "分";
+      const d = Math.floor(h / 24);
+      return d + "天" + (h % 24) + "小时";
     }
-    async function api(action, params = {}) {
-      const q = new URLSearchParams({ action, ...params });
-      const r = await fetch(API + "?" + q.toString(), { cache: "no-store" });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
-    }
-
-    function showPage(name) {
-      document.querySelectorAll(".page").forEach((el) => el.classList.toggle("is-on", el.id === "page-" + name));
-      document.querySelectorAll(".nav-link").forEach((el) => el.classList.toggle("is-active", el.dataset.page === name));
-      $("page-title").textContent = titles[name] || name;
-      $("sidebar").classList.remove("is-open");
-      if (name === "rules") loadRules();
-      if (name === "proxies") loadProxies();
-    }
-    window.addEventListener("hashchange", () => showPage((location.hash || "#overview").slice(1)));
-    $("menu-btn").addEventListener("click", () => $("sidebar").classList.toggle("is-open"));
-    $("chart-stage").addEventListener("pointermove", (ev) => {
-      if (spark.length < 2) return;
-      const plot = chartLayout();
-      const x = ev.clientX - $("chart-stage").getBoundingClientRect().left;
-      if (x < plot.x0 || x > plot.x1) {
-        if (hoverIdx !== -1) { hoverIdx = -1; renderSpark(); }
-        return;
-      }
-      const t = plot.t0 + ((x - plot.x0) / plot.pw) * SPARK_MS;
-      let next = 0, best = Infinity;
-      for (let i = 0; i < spark.length; i++) {
-        const d = Math.abs(spark[i].t - t);
-        if (d < best) { best = d; next = i; }
-      }
-      if (best > 4000) {
-        if (hoverIdx !== -1) { hoverIdx = -1; renderSpark(); }
-        return;
-      }
-      if (next === hoverIdx) return;
-      hoverIdx = next;
-      renderSpark();
-    });
-    $("chart-stage").addEventListener("pointerleave", () => {
-      hoverIdx = -1;
-      renderSpark();
-    });
-    if (window.ResizeObserver) {
-      new ResizeObserver(() => renderSpark()).observe($("chart-stage"));
-    }
-
-    function normalizeConn(c) {
-      const m = c.metadata || {};
-      const dst = c.dst || m.destinationIP || "";
-      const host = c.host || m.host || "";
-      return {
-        proto: (c.proto || m.network || "").toUpperCase(),
-        src: c.src || m.sourceIP || "",
-        sport: c.sport || m.sourcePort || "",
-        dst, dport: c.dport || m.destinationPort || "",
-        host,
-        rule: c.rule || "",
-        chains: Array.isArray(c.chains) ? c.chains.join(" → ") : (c.chains || ""),
-        fake_ip: !!(c.fake_ip || /^198\.1[89]\./.test(dst)),
-        upload: c.upload || 0,
-        download: c.download || 0,
-      };
-    }
-
     function fmtClock(ts) {
       const d = new Date(ts);
       return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    }
+    function fmtHM(tsSec) {
+      const d = new Date(tsSec * 1000);
+      return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
     }
     function fmtAxis(n) {
       n = Number(n) || 0;
       if (n <= 0) return "0";
       const units = [[1e9, "G"], [1e6, "M"], [1e3, "K"]];
-      for (let i = 0; i < units.length; i++) {
-        const base = units[i][0], u = units[i][1];
+      for (const [base, u] of units) {
         if (n >= base) {
           const v = n / base;
           return (v >= 10 || Math.abs(v - Math.round(v)) < 1e-6 ? v.toFixed(0) : v.toFixed(1)) + u;
@@ -367,9 +597,87 @@
       }
       return n >= 10 ? n.toFixed(0) : n.toFixed(1);
     }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    }
+    function debounce(fn, ms) {
+      let t = 0;
+      return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+    }
+    function isIpHost(h) {
+      if (!h) return true;
+      return /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || h.includes(":");
+    }
+    function rootDomain(host) {
+      if (!host) return "unknown";
+      if (host.startsWith("(") || isIpHost(host)) return host;
+      const parts = host.toLowerCase().replace(/\.$/, "").split(".").filter(Boolean);
+      if (parts.length <= 2) return parts.join(".");
+      const tail2 = parts.slice(-2).join(".");
+      if (TWO_LEVEL_TLDS.has(tail2) && parts.length >= 3) return parts.slice(-3).join(".");
+      return tail2;
+    }
+    function classifyChains(chains) {
+      const list = Array.isArray(chains) ? chains : (chains ? [String(chains)] : []);
+      if (!list.length) return "direct";
+      const leaf = String(list[0]).toUpperCase();
+      if (leaf === "DIRECT" || leaf === "COMPATIBLE" || leaf === "PASS") return "direct";
+      if (leaf.startsWith("REJECT")) return "reject";
+      return "proxy";
+    }
+
+    async function api(action, params = {}) {
+      const q = new URLSearchParams({ action, ...params });
+      const r = await fetch(API + "?" + q.toString(), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }
+
+    // Navigation & mobile drawer
+    function closeDrawer() {
+      $("sidebar").classList.remove("is-open");
+      $("backdrop").classList.remove("is-open");
+    }
+    function showPage(name) {
+      if (!titles[name]) name = "overview";
+      curPage = name;
+      document.querySelectorAll(".page").forEach((el) => el.classList.toggle("is-on", el.id === "page-" + name));
+      document.querySelectorAll(".nav-link").forEach((el) => el.classList.toggle("is-active", el.dataset.page === name));
+      $("page-title").textContent = titles[name] || name;
+      closeDrawer();
+      if (name === "overview") { renderChart(); renderOverviewTop(); }
+      if (name === "traffic") { tickStats(); }
+      if (name === "connections") { tickConns(); }
+      if (name === "rules" && !lastRules.length) loadRules();
+      if (name === "proxies" && !lastProxies) loadProxies();
+    }
+    window.addEventListener("hashchange", () => showPage((location.hash || "#overview").slice(1)));
+    $("menu-btn").addEventListener("click", () => {
+      const open = $("sidebar").classList.toggle("is-open");
+      $("backdrop").classList.toggle("is-open", open);
+    });
+    $("backdrop").addEventListener("click", closeDrawer);
+
+    // Jump helpers
+    function jumpToConns(query) {
+      $("filter").value = query;
+      location.hash = "#connections";
+      showPage("connections");
+      renderConns();
+    }
+    function jumpToLookup(host) {
+      $("domain").value = host;
+      location.hash = "#lookup";
+      showPage("lookup");
+      runLookup(host);
+    }
+
+    // -----------------------------------------------------------------------
+    // Charts (Live 3m sparkline + 1h collector timeline)
+    // -----------------------------------------------------------------------
     function niceMax(v) {
       v = Number(v) || 0;
-      if (v <= 0) return 1e6;
+      if (v <= 0) return 1e5;
       const pow = Math.pow(10, Math.floor(Math.log10(v)));
       const n = v / pow;
       const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
@@ -377,21 +685,16 @@
     }
     function monotonePath(xs, ys) {
       const n = ys.length;
-      if (n === 0) return "";
+      if (!n) return "";
       if (n === 1) return "M" + xs[0].toFixed(1) + "," + ys[0].toFixed(1);
       const d = [], m = new Array(n);
       for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(xs[i + 1] - xs[i], 1e-6);
-      m[0] = d[0];
-      m[n - 1] = d[n - 2];
+      m[0] = d[0]; m[n - 1] = d[n - 2];
       for (let i = 1; i < n - 1; i++) m[i] = (d[i - 1] + d[i]) / 2;
       for (let i = 0; i < n - 1; i++) {
         if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
         const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
-        if (s > 9) {
-          const t = 3 / Math.sqrt(s);
-          m[i] = t * a * d[i];
-          m[i + 1] = t * b * d[i];
-        }
+        if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
       }
       let p = "M" + xs[0].toFixed(1) + "," + ys[0].toFixed(1);
       for (let i = 0; i < n - 1; i++) {
@@ -402,126 +705,877 @@
       }
       return p;
     }
-    function seriesYs(key, plot) {
-      return spark.map((s) => plot.y0 - (s[key] / plot.max) * plot.h);
-    }
-    function pruneSpark(now) {
-      const cut = now - SPARK_MS;
-      while (spark.length && spark[0].t < cut) spark.shift();
-    }
-    function areaFrom(line, xs, plot) {
+    function areaFrom(line, xs, y0) {
       if (!xs.length) return "";
-      return line + " L" + xs[xs.length - 1].toFixed(1) + "," + plot.y0.toFixed(1) +
-        " L" + xs[0].toFixed(1) + "," + plot.y0.toFixed(1) + " Z";
+      return line + " L" + xs[xs.length - 1].toFixed(1) + "," + y0.toFixed(1) +
+        " L" + xs[0].toFixed(1) + "," + y0.toFixed(1) + " Z";
     }
-    function chartLayout() {
-      const svg = $("spark");
+    function chartBox() {
       const stage = $("chart-stage");
       const w = Math.max(stage.clientWidth || 640, 280);
-      const h = Math.max(stage.clientHeight || 248, 180);
-      const pad = { l: 48, r: 16, t: 18, b: 28 };
-      const t1 = Date.now();
-      const t0 = t1 - SPARK_MS;
+      const h = Math.max(stage.clientHeight || 236, 170);
+      const pad = { l: 50, r: 16, t: 16, b: 26 };
+      return { w, h, x0: pad.l, y0: h - pad.b, x1: w - pad.r, y1: pad.t, pw: w - pad.l - pad.r, ph: h - pad.t - pad.b };
+    }
+    function renderChart() {
+      if (curPage !== "overview") return;
+      if (chartMode === "hour") renderHourChart();
+      else if (chartMode === "daily") renderDailyChart();
+      else renderLiveChart();
+    }
+    function renderLiveChart() {
+      $("chart-legend").innerHTML = '<span class="lg down"><i></i>下载</span><span class="lg up"><i></i>上传</span>';
+      const svg = $("spark"), b = chartBox();
+      const t1 = Date.now(), t0 = t1 - SPARK_MS;
       const max = niceMax(Math.max(...spark.map((s) => Math.max(s.up, s.down)), 0));
-      return {
-        svg, w, h, max, t0, t1,
-        x0: pad.l, y0: h - pad.b, x1: w - pad.r, y1: pad.t,
-        pw: w - pad.l - pad.r, ph: h - pad.t - pad.b
-      };
-    }
-    function xAtTime(t, plot) {
-      return plot.x0 + ((t - plot.t0) / SPARK_MS) * plot.pw;
-    }
-    function renderSpark() {
-      const plot = chartLayout();
-      const { svg, w, h, max } = plot;
-      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-      svg.setAttribute("preserveAspectRatio", "none");
-      $("chart-window").textContent = "近 3 分钟";
-      const ticks = 4;
+      svg.setAttribute("viewBox", "0 0 " + b.w + " " + b.h);
       let grid = "";
-      for (let i = 0; i <= ticks; i++) {
-        const y = plot.y0 - (i / ticks) * plot.ph;
-        const val = max * i / ticks;
-        grid += '<line x1="' + plot.x0 + '" y1="' + y.toFixed(1) + '" x2="' + plot.x1 + '" y2="' + y.toFixed(1) +
-          '" stroke="#1e293b" stroke-width="1"/>';
-        grid += '<text x="' + (plot.x0 - 8) + '" y="' + (y + 4).toFixed(1) +
-          '" text-anchor="end" fill="#64748b" font-size="11">' + fmtAxis(val) + "</text>";
+      for (let i = 0; i <= 4; i++) {
+        const y = b.y0 - (i / 4) * b.ph;
+        grid += '<line x1="' + b.x0 + '" y1="' + y.toFixed(1) + '" x2="' + b.x1 + '" y2="' + y.toFixed(1) + '" stroke="#1e293b"/>';
+        grid += '<text x="' + (b.x0 - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtAxis(max * i / 4) + "</text>";
       }
-      for (let i = 1; i < 3; i++) {
-        const vx = xAtTime(plot.t0 + i * 60 * 1000, plot);
-        grid += '<line x1="' + vx.toFixed(1) + '" y1="' + plot.y1 + '" x2="' + vx.toFixed(1) + '" y2="' + plot.y0 +
-          '" stroke="#1e293b" stroke-width="1"/>';
-      }
-      const defs =
-        '<defs>' +
-          '<linearGradient id="gDown" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0%" stop-color="#38bdf8" stop-opacity=".42"/>' +
-            '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>' +
-          "</linearGradient>" +
-          '<linearGradient id="gUp" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0%" stop-color="#f87171" stop-opacity=".36"/>' +
-            '<stop offset="100%" stop-color="#f87171" stop-opacity="0"/>' +
-          "</linearGradient>" +
-        "</defs>";
+      const defs = '<defs><linearGradient id="gDown" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity=".4"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></linearGradient><linearGradient id="gUp" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f87171" stop-opacity=".34"/><stop offset="100%" stop-color="#f87171" stop-opacity="0"/></linearGradient></defs>';
       if (spark.length < 2) {
-        svg.innerHTML = defs + grid +
-          '<text x="' + ((plot.x0 + plot.x1) / 2).toFixed(1) + '" y="' + ((plot.y0 + plot.y1) / 2).toFixed(1) +
-          '" text-anchor="middle" fill="#64748b" font-size="13">正在采集流量…</text>';
+        svg.innerHTML = defs + grid + '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + ((b.y0 + b.y1) / 2).toFixed(1) + '" text-anchor="middle" fill="#64748b" font-size="13">正在采集实时速率…</text>';
         $("chart-tip").hidden = true;
         return;
       }
-      const xs = spark.map((s) => xAtTime(s.t, plot));
-      const downY = seriesYs("down", { y0: plot.y0, h: plot.ph, max });
-      const upY = seriesYs("up", { y0: plot.y0, h: plot.ph, max });
-      const downLine = monotonePath(xs, downY);
-      const upLine = monotonePath(xs, upY);
+      const xs = spark.map((s) => b.x0 + ((s.t - t0) / SPARK_MS) * b.pw);
+      const downY = spark.map((s) => b.y0 - (s.down / max) * b.ph);
+      const upY = spark.map((s) => b.y0 - (s.up / max) * b.ph);
+      const downLine = monotonePath(xs, downY), upLine = monotonePath(xs, upY);
       let hover = "";
       if (hoverIdx >= 0 && hoverIdx < spark.length) {
         const hx = xs[hoverIdx];
-        hover =
-          '<line x1="' + hx.toFixed(1) + '" y1="' + plot.y1 + '" x2="' + hx.toFixed(1) + '" y2="' + plot.y0 +
-          '" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3"/>' +
+        hover = '<line x1="' + hx.toFixed(1) + '" y1="' + b.y1 + '" x2="' + hx.toFixed(1) + '" y2="' + b.y0 + '" stroke="#64748b" stroke-dasharray="3 3"/>' +
           '<circle cx="' + hx.toFixed(1) + '" cy="' + downY[hoverIdx].toFixed(1) + '" r="4" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>' +
           '<circle cx="' + hx.toFixed(1) + '" cy="' + upY[hoverIdx].toFixed(1) + '" r="4" fill="#0f172a" stroke="#f87171" stroke-width="2"/>';
       }
       svg.innerHTML = defs + grid +
-        '<path d="' + areaFrom(downLine, xs, plot) + '" fill="url(#gDown)"/>' +
-        '<path d="' + areaFrom(upLine, xs, plot) + '" fill="url(#gUp)"/>' +
-        '<path d="' + downLine + '" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
-        '<path d="' + upLine + '" fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+        '<path d="' + areaFrom(downLine, xs, b.y0) + '" fill="url(#gDown)"/>' +
+        '<path d="' + areaFrom(upLine, xs, b.y0) + '" fill="url(#gUp)"/>' +
+        '<path d="' + downLine + '" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>' +
+        '<path d="' + upLine + '" fill="none" stroke="#f87171" stroke-width="2" stroke-linecap="round"/>' +
         hover +
-        '<text x="' + plot.x0 + '" y="' + (h - 8) + '" fill="#64748b" font-size="11">' + fmtClock(plot.t0) + "</text>" +
-        '<text x="' + ((plot.x0 + plot.x1) / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" fill="#64748b" font-size="11">' + fmtClock(plot.t0 + SPARK_MS / 2) + "</text>" +
-        '<text x="' + plot.x1 + '" y="' + (h - 8) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtClock(plot.t1) + "</text>";
+        '<text x="' + b.x0 + '" y="' + (b.h - 7) + '" fill="#64748b" font-size="11">' + fmtClock(t0) + "</text>" +
+        '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + (b.h - 7) + '" text-anchor="middle" fill="#64748b" font-size="11">' + fmtClock(t0 + SPARK_MS / 2) + "</text>" +
+        '<text x="' + b.x1 + '" y="' + (b.h - 7) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtClock(t1) + "</text>";
       const tip = $("chart-tip");
       if (hoverIdx >= 0 && hoverIdx < spark.length) {
         const s = spark[hoverIdx];
         tip.hidden = false;
-        tip.innerHTML = '<div class="t">' + fmtClock(s.t) + '</div>' +
-          '<div class="r down"><span>下载</span><span>' + fmtBps(s.down) + "</span></div>" +
-          '<div class="r up"><span>上传</span><span>' + fmtBps(s.up) + "</span></div>";
-        const hx = xs[hoverIdx];
-        const tw = tip.offsetWidth || 128;
-        const th = tip.offsetHeight || 64;
-        let left = hx + 12;
-        if (left + tw > w - 8) left = hx - tw - 12;
-        tip.style.left = Math.max(8, left) + "px";
-        tip.style.top = Math.max(8, Math.min(h - th - 8, 24)) + "px";
-      } else {
-        tip.hidden = true;
+        tip.innerHTML = '<div class="t">' + fmtClock(s.t) + '</div><div class="r down"><span>下载</span><span>' + fmtBps(s.down) + '</span></div><div class="r up"><span>上传</span><span>' + fmtBps(s.up) + "</span></div>";
+        const hx = xs[hoverIdx], tw = tip.offsetWidth || 140;
+        let left = hx + 12; if (left + tw > b.w - 8) left = hx - tw - 12;
+        tip.style.left = Math.max(8, left) + "px"; tip.style.top = "18px";
+      } else { tip.hidden = true; }
+    }
+    function renderHourChart() {
+      $("chart-legend").innerHTML = '<span class="lg down"><i></i>代理消耗/分</span><span class="lg direct"><i></i>直连/分</span>';
+      const svg = $("spark"), b = chartBox();
+      svg.setAttribute("viewBox", "0 0 " + b.w + " " + b.h);
+      const st = todayStats();
+      const tl = (st && st.timeline) || [];
+      let grid = "";
+      if (!tl.length) {
+        svg.innerHTML = '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + ((b.y0 + b.y1) / 2).toFixed(1) + '" text-anchor="middle" fill="#64748b" font-size="13">暂无分时消耗数据</text>';
+        $("chart-tip").hidden = true;
+        return;
       }
+      const vals = tl.map((row) => ({ ts: row[0], proxy: (row[1] || 0) + (row[2] || 0), direct: (row[3] || 0) + (row[4] || 0), pd: row[1] || 0, pu: row[2] || 0 }));
+      const max = niceMax(Math.max(...vals.map((v) => v.proxy + v.direct), 0));
+      for (let i = 0; i <= 4; i++) {
+        const y = b.y0 - (i / 4) * b.ph;
+        grid += '<line x1="' + b.x0 + '" y1="' + y.toFixed(1) + '" x2="' + b.x1 + '" y2="' + y.toFixed(1) + '" stroke="#1e293b"/>';
+        grid += '<text x="' + (b.x0 - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtAxis(max * i / 4) + "</text>";
+      }
+      const count = Math.max(vals.length, 1);
+      const slot = b.pw / count;
+      const bw = Math.max(3, Math.min(20, slot * 0.72));
+      let bars = "";
+      vals.forEach((v, i) => {
+        const cx = b.x0 + (i + 0.5) * slot;
+        const x = cx - bw / 2;
+        const hp = (v.proxy / max) * b.ph;
+        const hd = (v.direct / max) * b.ph;
+        const active = (i === hoverIdx);
+        if (hd > 0.5) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + (b.y0 - hp - hd).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hd.toFixed(1) + '" rx="2" fill="' + (active ? "#94a3b8" : "#475569") + '"/>';
+        }
+        if (hp > 0.5) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + (b.y0 - hp).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hp.toFixed(1) + '" rx="2" fill="' + (active ? "#7dd3fc" : "#38bdf8") + '"/>';
+        }
+      });
+      const firstTs = vals[0].ts, midTs = vals[Math.floor(vals.length / 2)].ts, lastTs = vals[vals.length - 1].ts;
+      svg.innerHTML = grid + bars +
+        '<text x="' + b.x0 + '" y="' + (b.h - 7) + '" fill="#64748b" font-size="11">' + fmtHM(firstTs) + "</text>" +
+        '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + (b.h - 7) + '" text-anchor="middle" fill="#64748b" font-size="11">' + fmtHM(midTs) + "</text>" +
+        '<text x="' + b.x1 + '" y="' + (b.h - 7) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtHM(lastTs) + "</text>";
+      const tip = $("chart-tip");
+      if (hoverIdx >= 0 && hoverIdx < vals.length) {
+        const v = vals[hoverIdx];
+        tip.hidden = false;
+        tip.innerHTML = '<div class="t">' + fmtHM(v.ts) + '（1 分钟）</div>' +
+          '<div class="r down"><span>代理消耗</span><span>' + fmtBytes(v.proxy) + '</span></div>' +
+          '<div class="r"><span>直连消耗</span><span>' + fmtBytes(v.direct) + "</span></div>";
+        const hx = b.x0 + (hoverIdx + 0.5) * slot, tw = tip.offsetWidth || 150;
+        let left = hx + 12; if (left + tw > b.w - 8) left = hx - tw - 12;
+        tip.style.left = Math.max(8, left) + "px"; tip.style.top = "18px";
+      } else { tip.hidden = true; }
+    }
+    function renderDailyChart() {
+      $("chart-legend").innerHTML = '<span class="lg down"><i></i>代理消耗/天</span><span class="lg direct"><i></i>直连/天</span>';
+      const svg = $("spark"), b = chartBox();
+      svg.setAttribute("viewBox", "0 0 " + b.w + " " + b.h);
+      const st = todayStats();
+      const dl = (st && st.daily) || [];
+      if (!dl.length) {
+        svg.innerHTML = '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + ((b.y0 + b.y1) / 2).toFixed(1) + '" text-anchor="middle" fill="#64748b" font-size="13">暂无按日历史数据</text>';
+        $("chart-tip").hidden = true;
+        return;
+      }
+      const vals = dl.map((row) => ({ date: row[0], proxy: (row[1] || 0) + (row[2] || 0), direct: (row[3] || 0) + (row[4] || 0) }));
+      const max = niceMax(Math.max(...vals.map((v) => v.proxy + v.direct), 0));
+      let grid = "";
+      for (let i = 0; i <= 4; i++) {
+        const y = b.y0 - (i / 4) * b.ph;
+        grid += '<line x1="' + b.x0 + '" y1="' + y.toFixed(1) + '" x2="' + b.x1 + '" y2="' + y.toFixed(1) + '" stroke="#1e293b"/>';
+        grid += '<text x="' + (b.x0 - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="11">' + fmtAxis(max * i / 4) + "</text>";
+      }
+      const count = Math.max(vals.length, 1);
+      const slot = b.pw / count;
+      const bw = Math.max(4, Math.min(26, slot * 0.72));
+      let bars = "";
+      vals.forEach((v, i) => {
+        const cx = b.x0 + (i + 0.5) * slot;
+        const x = cx - bw / 2;
+        const hp = (v.proxy / max) * b.ph;
+        const hd = (v.direct / max) * b.ph;
+        const active = (i === hoverIdx);
+        if (hd > 0.5) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + (b.y0 - hp - hd).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hd.toFixed(1) + '" rx="2" fill="' + (active ? "#94a3b8" : "#475569") + '" style="cursor:pointer"/>';
+        }
+        if (hp > 0.5) {
+          bars += '<rect x="' + x.toFixed(1) + '" y="' + (b.y0 - hp).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hp.toFixed(1) + '" rx="2" fill="' + (active ? "#7dd3fc" : "#38bdf8") + '" style="cursor:pointer"/>';
+        }
+      });
+      const d0 = vals[0].date.slice(5), dm = vals[Math.floor(vals.length / 2)].date.slice(5), d1 = vals[vals.length - 1].date.slice(5);
+      svg.innerHTML = grid + bars +
+        '<text x="' + b.x0 + '" y="' + (b.h - 7) + '" fill="#64748b" font-size="11">' + d0 + "</text>" +
+        (vals.length > 2 ? '<text x="' + ((b.x0 + b.x1) / 2).toFixed(1) + '" y="' + (b.h - 7) + '" text-anchor="middle" fill="#64748b" font-size="11">' + dm + "</text>" : "") +
+        (vals.length > 1 ? '<text x="' + b.x1 + '" y="' + (b.h - 7) + '" text-anchor="end" fill="#64748b" font-size="11">' + d1 + "</text>" : "");
+      const tip = $("chart-tip");
+      if (hoverIdx >= 0 && hoverIdx < vals.length) {
+        const v = vals[hoverIdx];
+        tip.hidden = false;
+        tip.innerHTML = '<div class="t">' + esc(v.date) + '（点击看当日）</div>' +
+          '<div class="r down"><span>代理消耗</span><span>' + fmtBytes(v.proxy) + '</span></div>' +
+          '<div class="r"><span>直连消耗</span><span>' + fmtBytes(v.direct) + "</span></div>";
+        const hx = b.x0 + (hoverIdx + 0.5) * slot, tw = tip.offsetWidth || 160;
+        let left = hx + 12; if (left + tw > b.w - 8) left = hx - tw - 12;
+        tip.style.left = Math.max(8, left) + "px"; tip.style.top = "18px";
+      } else { tip.hidden = true; }
+    }
+    $("chart-stage").addEventListener("pointermove", (ev) => {
+      const b = chartBox();
+      const x = ev.clientX - $("chart-stage").getBoundingClientRect().left;
+      if (x < b.x0 || x > b.x1) { if (hoverIdx !== -1) { hoverIdx = -1; renderChart(); } return; }
+      if (chartMode === "hour") {
+        const tl = (todayStats()?.timeline) || [];
+        if (!tl.length) return;
+        const idx = Math.min(tl.length - 1, Math.max(0, Math.floor(((x - b.x0) / b.pw) * tl.length)));
+        if (idx !== hoverIdx) { hoverIdx = idx; renderChart(); }
+        return;
+      }
+      if (chartMode === "daily") {
+        const dl = (todayStats()?.daily) || [];
+        if (!dl.length) return;
+        const idx = Math.min(dl.length - 1, Math.max(0, Math.floor(((x - b.x0) / b.pw) * dl.length)));
+        if (idx !== hoverIdx) { hoverIdx = idx; renderChart(); }
+        return;
+      }
+      if (spark.length < 2) return;
+      const t1 = Date.now(), t0 = t1 - SPARK_MS;
+      const t = t0 + ((x - b.x0) / b.pw) * SPARK_MS;
+      let next = 0, best = Infinity;
+      for (let i = 0; i < spark.length; i++) {
+        const d = Math.abs(spark[i].t - t);
+        if (d < best) { best = d; next = i; }
+      }
+      if (best > 5000) { if (hoverIdx !== -1) { hoverIdx = -1; renderChart(); } return; }
+      if (next !== hoverIdx) { hoverIdx = next; renderChart(); }
+    });
+    $("chart-stage").addEventListener("click", () => {
+      if (chartMode !== "daily" || hoverIdx < 0) return;
+      const dl = (todayStats()?.daily) || [];
+      if (!dl[hoverIdx]) return;
+      const clicked = dl[hoverIdx][0];
+      if (lastTodayStats && clicked === lastTodayStats.date) {
+        trDay = "";
+        trRange = "today";
+      } else {
+        trDay = clicked;
+        trRange = "today";
+      }
+      syncRangeControls();
+      location.hash = "#traffic";
+      showPage("traffic");
+    });
+    $("chart-stage").addEventListener("pointerleave", () => { hoverIdx = -1; renderChart(); });
+    $("chart-mode-seg").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-cmode]");
+      if (!btn) return;
+      chartMode = btn.dataset.cmode;
+      hoverIdx = -1;
+      $("chart-mode-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.cmode === chartMode));
+      renderChart();
+    });
+    if (window.ResizeObserver) new ResizeObserver(() => renderChart()).observe($("chart-stage"));
+
+    // -----------------------------------------------------------------------
+    // Stats helper (prefers router background collector; falls back to fgAcc)
+    // -----------------------------------------------------------------------
+    function isCollectorActive() {
+      if (lastStatus && lastStatus.collector && lastStatus.collector.running) return true;
+      if (lastTodayStats && lastTodayStats.running && lastTodayStats.samples > 0) return true;
+      return false;
+    }
+    function buildFgStats() {
+      const domains = Object.values(fgAcc.domains).sort((a, b) => (b.down + b.up) - (a.down + a.up));
+      const clients = Object.values(fgAcc.clients).sort((a, b) => (b.proxy_down + b.proxy_up) - (a.proxy_down + a.proxy_up));
+      const chains = Object.values(fgAcc.chains).sort((a, b) => (b.down + b.up) - (a.down + a.up));
+      const timeline = Object.keys(fgAcc.timeline).sort((a, b) => (+a) - (+b)).map((k) => fgAcc.timeline[k]);
+      return {
+        ok: true, version: 2, engine: "browser", source: fgAcc.source, running: false,
+        started_at: fgAcc.started_at, updated_at: fgAcc.updated_at, samples: fgAcc.samples,
+        totals: {
+          proxy_down: fgAcc.proxy_down, proxy_up: fgAcc.proxy_up,
+          direct_down: fgAcc.direct_down, direct_up: fgAcc.direct_up,
+          reject_down: fgAcc.reject_down, reject_up: fgAcc.reject_up,
+          mihomo_down: fgAcc.m_down, mihomo_up: fgAcc.m_up,
+          active_conns: fgAcc.active_conns, seen_conns: fgAcc.seen_conns,
+          proxy_rx_bps: fgAcc.proxy_rx_bps, proxy_tx_bps: fgAcc.proxy_tx_bps,
+          direct_rx_bps: fgAcc.direct_rx_bps, direct_tx_bps: fgAcc.direct_tx_bps,
+          memory: fgAcc.memory
+        },
+        domains, clients, chains, timeline
+      };
+    }
+    function todayStats() {
+      if (lastTodayStats && lastTodayStats.samples > 0) return lastTodayStats;
+      return buildFgStats();
+    }
+    function activeStats() {
+      if (!isViewingToday() && lastViewStats) return lastViewStats;
+      return todayStats();
     }
 
-    function renderIfaces(ifaces) {
-      $("ifaces").innerHTML = (ifaces || []).filter((i) => i.name !== "lo").map((i) =>
-        '<div class="iface-row"><span>' + esc(i.name) + ' <span class="tag">' + esc(i.role) + '</span></span><span>' + fmtBps((i.rx_bps || 0) + (i.tx_bps || 0)) + "</span></div>"
-      ).join("") || '<div class="empty">无网卡</div>';
+    function ingestFgConns(rawPayload, conns) {
+      const now = Math.floor(Date.now() / 1000);
+      const dt = Math.max(1, now - (fgAcc.updated_at || now));
+      const isFirst = fgAcc.samples === 0;
+      fgAcc.samples++;
+      fgAcc.updated_at = now;
+      fgAcc.source = rawPayload.source || "mihomo";
+      fgAcc.memory = Number(rawPayload.memory) || 0;
+
+      if (rawPayload.downloadTotal != null || rawPayload.uploadTotal != null) {
+        const md = Number(rawPayload.downloadTotal) || 0;
+        const mu = Number(rawPayload.uploadTotal) || 0;
+        if (!fgAcc.mihomo_init) {
+          fgAcc.mihomo_init = true; fgAcc.prev_md = md; fgAcc.prev_mu = mu;
+        } else {
+          fgAcc.m_down += md >= fgAcc.prev_md ? (md - fgAcc.prev_md) : md;
+          fgAcc.m_up += mu >= fgAcc.prev_mu ? (mu - fgAcc.prev_mu) : mu;
+          fgAcc.prev_md = md; fgAcc.prev_mu = mu;
+        }
+      }
+      for (const d of Object.values(fgAcc.domains)) { d.active = 0; d.rx_bps = 0; d.tx_bps = 0; }
+      for (const c of Object.values(fgAcc.clients)) { c.active = 0; c.rx_bps = 0; c.tx_bps = 0; }
+      for (const ch of Object.values(fgAcc.chains)) { ch.active = 0; ch.rx_bps = 0; ch.tx_bps = 0; }
+
+      const newSeen = {};
+      let tpd = 0, tpu = 0, tdd = 0, tdu = 0;
+      fgAcc.active_conns = conns.length;
+
+      for (const c of conns) {
+        const id = c.id || (c.proto + ":" + c.src + ":" + c.sport + ">" + c.dst + ":" + c.dport);
+        const prev = fgAcc.seen[id];
+        const isNew = !prev;
+        let dup = 0, ddown = 0;
+        if (isFirst) { dup = 0; ddown = 0; }
+        else if (isNew) { dup = c.upload; ddown = c.download; }
+        else {
+          dup = c.upload >= prev[0] ? (c.upload - prev[0]) : c.upload;
+          ddown = c.download >= prev[1] ? (c.download - prev[1]) : c.download;
+        }
+        newSeen[id] = [c.upload, c.download];
+        if (isNew) fgAcc.seen_conns++;
+
+        const host = (c.host || c.dst || "unknown").toLowerCase().replace(/\.$/, "");
+        const mode = c.mode;
+        const chName = c.leafChain || (mode === "direct" ? "DIRECT" : "PROXY");
+        if (mode === "proxy") { fgAcc.proxy_down += ddown; fgAcc.proxy_up += dup; tpd += ddown; tpu += dup; }
+        else if (mode === "direct") { fgAcc.direct_down += ddown; fgAcc.direct_up += dup; tdd += ddown; tdu += dup; }
+        else { fgAcc.reject_down += ddown; fgAcc.reject_up += dup; }
+
+        const dk = host + "|" + mode;
+        let dobj = fgAcc.domains[dk];
+        if (!dobj) {
+          dobj = { host, is_ip: isIpHost(host), mode, down: 0, up: 0, rx_bps: 0, tx_bps: 0, conns: 0, active: 0, rule: c.rule, chain: chName, src: c.src, last_seen: now };
+          fgAcc.domains[dk] = dobj;
+        }
+        dobj.down += ddown; dobj.up += dup;
+        dobj.rx_bps += ddown / dt; dobj.tx_bps += dup / dt;
+        dobj.active++; if (isNew) dobj.conns++;
+        if (c.rule) dobj.rule = c.rule;
+        if (chName) dobj.chain = chName;
+        if (c.src) dobj.src = c.src;
+        dobj.last_seen = now;
+
+        if (c.src) {
+          let cobj = fgAcc.clients[c.src];
+          if (!cobj) {
+            cobj = { ip: c.src, proxy_down: 0, proxy_up: 0, direct_down: 0, direct_up: 0, rx_bps: 0, tx_bps: 0, conns: 0, active: 0, top_host: host };
+            fgAcc.clients[c.src] = cobj;
+          }
+          if (mode === "proxy") { cobj.proxy_down += ddown; cobj.proxy_up += dup; cobj.rx_bps += ddown / dt; cobj.tx_bps += dup / dt; cobj.top_host = host; }
+          else if (mode === "direct") { cobj.direct_down += ddown; cobj.direct_up += dup; }
+          cobj.active++; if (isNew) cobj.conns++;
+        }
+
+        let chobj = fgAcc.chains[chName];
+        if (!chobj) { chobj = { name: chName, mode, down: 0, up: 0, rx_bps: 0, tx_bps: 0, conns: 0, active: 0 }; fgAcc.chains[chName] = chobj; }
+        chobj.down += ddown; chobj.up += dup; chobj.rx_bps += ddown / dt; chobj.tx_bps += dup / dt;
+        chobj.active++; if (isNew) chobj.conns++;
+      }
+      fgAcc.seen = newSeen;
+      fgAcc.proxy_rx_bps = Math.round(tpd / dt); fgAcc.proxy_tx_bps = Math.round(tpu / dt);
+      fgAcc.direct_rx_bps = Math.round(tdd / dt); fgAcc.direct_tx_bps = Math.round(tdu / dt);
+      const bk = Math.floor(now / 60) * 60;
+      if (!fgAcc.timeline[bk]) fgAcc.timeline[bk] = [bk, 0, 0, 0, 0];
+      fgAcc.timeline[bk][1] += tpd; fgAcc.timeline[bk][2] += tpu;
+      fgAcc.timeline[bk][3] += tdd; fgAcc.timeline[bk][4] += tdu;
+      for (const k of Object.keys(fgAcc.timeline)) if (+k < bk - 3600) delete fgAcc.timeline[k];
+      saveFgAcc();
     }
 
-    function connHost(c) {
-      return c.host || (c.dst ? c.dst + (c.dport ? ":" + c.dport : "") : "—");
+    // -----------------------------------------------------------------------
+    // Overview rendering
+    // -----------------------------------------------------------------------
+    function renderIfaces() {
+      const list = lastIfaces.filter((i) => i.name !== "lo");
+      if (!list.length) { $("ifaces").innerHTML = '<div class="empty">无网卡数据</div>'; return; }
+      $("ifaces").innerHTML = list.map((i) => {
+        const picked = pickedIface === i.name;
+        const roleTag = i.role === "proxy" ? "tag proxy" : "tag";
+        return '<div class="iface-row' + (picked ? " is-pick" : "") + '" data-iface="' + esc(i.name) + '" title="点击切换走势图统计此网卡">' +
+          '<span>' + esc(i.name) + ' <span class="' + roleTag + '">' + esc(i.role) + "</span>" + (picked ? ' <span class="tag ok">已选</span>' : "") + "</span>" +
+          '<span class="mono" style="font-size:12px"><span class="down">↓' + fmtBps(i.rx_bps || 0) + '</span> · <span class="up">↑' + fmtBps(i.tx_bps || 0) + "</span></span></div>";
+      }).join("");
     }
+    $("ifaces").addEventListener("click", (ev) => {
+      const row = ev.target.closest(".iface-row[data-iface]");
+      if (!row) return;
+      const name = row.dataset.iface;
+      pickedIface = (pickedIface === name) ? "" : name;
+      spark = [];
+      renderIfaces();
+      renderChart();
+    });
+
+    function renderOverviewTop() {
+      const st = todayStats();
+      const doms = (st?.domains || []).filter((d) => d.mode === "proxy");
+      const totalProxy = doms.reduce((n, d) => n + (d.down || 0) + (d.up || 0), 0);
+      if (!doms.length) {
+        $("ov-top-domains").innerHTML = '<div class="empty">等待捕获代理流量…</div>';
+        return;
+      }
+      // Aggregate by root domain on overview for cleaner signal
+      const byRoot = new Map();
+      for (const d of doms) {
+        const r = rootDomain(d.host);
+        let b = byRoot.get(r);
+        if (!b) { b = { host: r, total: 0, speed: 0, active: 0 }; byRoot.set(r, b); }
+        b.total += (d.down || 0) + (d.up || 0);
+        b.speed += (d.rx_bps || 0) + (d.tx_bps || 0);
+        b.active += (d.active || 0);
+      }
+      const top = [...byRoot.values()].sort((a, b) => b.total - a.total).slice(0, 6);
+      const maxV = Math.max(top[0].total, 1);
+      $("ov-top-domains").innerHTML = top.map((item) => {
+        const pct = totalProxy > 0 ? ((item.total / totalProxy) * 100).toFixed(1) : "0.0";
+        const w = Math.max(2, (item.total / maxV) * 100).toFixed(1);
+        const spd = item.speed > 100 ? ' <span class="down">(' + fmtBps(item.speed) + ")</span>" : "";
+        return '<div class="top-item">' +
+          '<div class="top-item-row"><a href="#traffic" class="top-item-host" data-quick-host="' + esc(item.host) + '">' + esc(item.host) + '</a>' +
+          '<span class="top-item-val">' + fmtBytes(item.total) + spd + ' <span class="hint">' + pct + "%</span></span></div>" +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + w + '%"></div></div></div>';
+      }).join("");
+    }
+    $("ov-top-domains").addEventListener("click", (ev) => {
+      const a = ev.target.closest("[data-quick-host]");
+      if (!a) return;
+      ev.preventDefault();
+      $("tr-filter").value = a.dataset.quickHost;
+      location.hash = "#traffic";
+      showPage("traffic");
+      renderTraffic();
+    });
+
+    function renderDiag() {
+      const s = lastStatus;
+      if (!s) return;
+      const hijack = s.dns_hijack || {};
+      const apiInfo = s.clash_api || {};
+      const procs = s.processes || [];
+      const st = activeStats();
+      const mem = st?.totals?.memory || 0;
+
+      let html = "";
+      html += '<div class="diag-row"><span>Mihomo API</span><span>' +
+        (apiInfo.found ? '<span class="tag ok">已连接</span> <span class="mono hint">' + esc(apiInfo.url) + "</span>" : '<span class="tag warn">未连接（降级 conntrack）</span>') + "</span></div>";
+      html += '<div class="diag-row"><span>DNS 53 劫持</span><span>' +
+        (hijack.detected ? '<span class="tag ok">' + esc(hijack.source) + " · " + esc(hijack.packets || 0) + " 包</span>" : '<span class="tag warn">未检测到规则</span>') + "</span></div>";
+      if (mem > 0) {
+        html += '<div class="diag-row"><span>Mihomo 内存</span><span class="mono">' + fmtBytes(mem) + "</span></div>";
+      }
+      html += '<div class="diag-row"><span>观测进程（' + procs.length + '）</span><span class="hint">' + (procs.length ? "运行正常" : "未发现 mesl / mihomo 进程") + "</span></div>";
+      if (hijack.detail) {
+        html += '<div class="code-box">' + esc(hijack.detail.replace(/;\s*/g, "\n")) + "</div>";
+      }
+      if (procs.length) {
+        html += '<div class="code-box">' + esc(procs.join("\n")) + "</div>";
+      }
+      $("diag-box").innerHTML = html;
+    }
+
+    function updateOverviewStats() {
+      const st = todayStats();
+      const t = st?.totals || {};
+      const pTotal = (t.proxy_down || 0) + (t.proxy_up || 0);
+      const dTotal = (t.direct_down || 0) + (t.direct_up || 0);
+      const allTotal = pTotal + dTotal + (t.reject_down || 0) + (t.reject_up || 0);
+      const pct = allTotal > 0 ? ((pTotal / allTotal) * 100).toFixed(0) + "% 占比" : "—";
+      $("ov-proxy-total").textContent = fmtBytes(pTotal);
+      $("ov-proxy-pct").textContent = pct;
+      $("ov-proxy-sub").textContent = "今日 ↓ " + fmtBytes(t.proxy_down || 0) + " · ↑ " + fmtBytes(t.proxy_up || 0);
+      $("ov-conns").textContent = (t.active_conns ?? lastConns.length) + " / " + (t.seen_conns || lastConns.length);
+      $("ov-conns-sub").textContent = "今日覆盖 " + (st?.domains?.length || 0) + " 个域名";
+
+      const running = isCollectorActive();
+      const storedDays = (st?.daily || []).length;
+      const keepDays = st?.retention_days || 90;
+      $("ov-col-state").textContent = running ? "采集中" : "前台模式";
+      $("ov-col-state").style.color = running ? "var(--ok)" : "var(--warn)";
+      $("ov-col-eng").textContent = st?.engine || "browser";
+      $("ov-col-sub").textContent = running
+        ? ("已存 " + Math.max(storedDays, 1) + " 天 / 保留 " + keepDays + " 天")
+        : "前台采样（未持久化）";
+
+      renderOverviewTop();
+      renderDiag();
+      if (chartMode === "hour" || chartMode === "daily") renderChart();
+    }
+
+    // -----------------------------------------------------------------------
+    // Traffic Analytics page (Core MESL domain accounting view)
+    // -----------------------------------------------------------------------
+    function buildTrafficRows() {
+      const st = activeStats();
+      const q = $("tr-filter").value.trim().toLowerCase();
+      if (trView === "client") {
+        let rows = (st.clients || []).map((c) => {
+          const down = trMode === "proxy" ? c.proxy_down : (trMode === "direct" ? c.direct_down : (c.proxy_down + c.direct_down));
+          const up = trMode === "proxy" ? c.proxy_up : (trMode === "direct" ? c.direct_up : (c.proxy_up + c.direct_up));
+          return { ...c, down, up, total: down + up, speed: (c.rx_bps || 0) + (c.tx_bps || 0) };
+        }).filter((c) => c.total > 0 || c.active > 0);
+        if (trOnlyActive && isViewingToday()) rows = rows.filter((c) => (c.active || 0) > 0 || c.speed > 0);
+        if (q) rows = rows.filter((c) => (c.ip + " " + (c.top_host || "")).toLowerCase().includes(q));
+        return rows;
+      }
+      if (trView === "chain") {
+        let rows = (st.chains || []).filter((ch) => trMode === "all" || ch.mode === trMode)
+          .map((ch) => ({ ...ch, total: (ch.down || 0) + (ch.up || 0), speed: (ch.rx_bps || 0) + (ch.tx_bps || 0) }));
+        if (trOnlyActive && isViewingToday()) rows = rows.filter((ch) => (ch.active || 0) > 0 || ch.speed > 0);
+        if (q) rows = rows.filter((ch) => (ch.name + " " + ch.mode).toLowerCase().includes(q));
+        return rows;
+      }
+
+      // Domain or Root-domain view
+      let doms = (st.domains || []).filter((d) => trMode === "all" || d.mode === trMode);
+      if (trOnlyActive && isViewingToday()) {
+        doms = doms.filter((d) => (d.active || 0) > 0 || ((d.rx_bps || 0) + (d.tx_bps || 0)) > 0);
+      }
+      if (q) {
+        doms = doms.filter((d) => (d.host + " " + rootDomain(d.host) + " " + (d.rule || "") + " " + (d.chain || "") + " " + (d.src || "")).toLowerCase().includes(q));
+      }
+      if (trView === "domain") {
+        return doms.map((d) => ({
+          ...d, total: (d.down || 0) + (d.up || 0), speed: (d.rx_bps || 0) + (d.tx_bps || 0), children: null
+        }));
+      }
+
+      // Root-domain aggregation (eTLD+1)
+      const map = new Map();
+      for (const d of doms) {
+        const root = rootDomain(d.host);
+        const key = root + "|" + (trMode === "all" ? d.mode : trMode);
+        let g = map.get(key);
+        if (!g) {
+          g = {
+            host: root, mode: d.mode, is_ip: d.is_ip,
+            down: 0, up: 0, total: 0, speed: 0, rx_bps: 0, tx_bps: 0,
+            conns: 0, active: 0, rule: d.rule || "", chain: d.chain || "", src: d.src || "",
+            children: []
+          };
+          map.set(key, g);
+        }
+        const tot = (d.down || 0) + (d.up || 0);
+        g.down += (d.down || 0); g.up += (d.up || 0); g.total += tot;
+        g.rx_bps += (d.rx_bps || 0); g.tx_bps += (d.tx_bps || 0);
+        g.speed += (d.rx_bps || 0) + (d.tx_bps || 0);
+        g.conns += (d.conns || 0); g.active += (d.active || 0);
+        if (!g.rule && d.rule) g.rule = d.rule;
+        if (!g.chain && d.chain) g.chain = d.chain;
+        g.children.push({ ...d, total: tot, speed: (d.rx_bps || 0) + (d.tx_bps || 0) });
+      }
+      for (const g of map.values()) {
+        g.children.sort((a, b) => b.total - a.total);
+        if (g.children.length) {
+          g.chain = g.children[0].chain || g.chain;
+          g.rule = g.children[0].rule || g.rule;
+          g.src = g.children[0].src || g.src;
+        }
+      }
+      return [...map.values()];
+    }
+
+    function sortTraffic(rows) {
+      rows.sort((a, b) => {
+        const av = Number(a[trSort]) || 0, bv = Number(b[trSort]) || 0;
+        return trDesc ? (bv - av) : (av - bv);
+      });
+      return rows;
+    }
+
+    function modeTag(mode) {
+      if (mode === "proxy") return '<span class="tag proxy">代理</span>';
+      if (mode === "reject") return '<span class="tag reject">拒绝</span>';
+      return '<span class="tag">直连</span>';
+    }
+
+    function renderTraffic() {
+      const st = activeStats();
+      const t = st.totals || {};
+      const pTotal = (t.proxy_down || 0) + (t.proxy_up || 0);
+      const dTotal = (t.direct_down || 0) + (t.direct_up || 0);
+      const rTotal = (t.reject_down || 0) + (t.reject_up || 0);
+      const captured = pTotal + dTotal + rTotal;
+      const mihomoTotal = (t.mihomo_down || 0) + (t.mihomo_up || 0);
+
+      const viewingToday = isViewingToday();
+      $("tr-only-active").hidden = !viewingToday;
+      $("tr-proxy-total").textContent = fmtBytes(pTotal);
+      $("tr-proxy-split").textContent = viewingToday
+        ? ("↓ " + fmtBytes(t.proxy_down || 0) + " · ↑ " + fmtBytes(t.proxy_up || 0) + " · 实时 " + fmtBps((t.proxy_rx_bps || 0) + (t.proxy_tx_bps || 0)))
+        : ("↓ " + fmtBytes(t.proxy_down || 0) + " · ↑ " + fmtBytes(t.proxy_up || 0));
+      $("tr-proxy-share").textContent = captured > 0 ? ((pTotal / captured) * 100).toFixed(1) + "% 占总流量" : "—";
+      $("tr-direct-total").textContent = fmtBytes(dTotal);
+      $("tr-direct-split").textContent = "↓ " + fmtBytes(t.direct_down || 0) + " · ↑ " + fmtBytes(t.direct_up || 0);
+
+      const dur = st.started_at ? Math.max(0, (st.updated_at || Math.floor(Date.now() / 1000)) - st.started_at) : 0;
+      const keepDays = st.retention_days || 90;
+      const daysCount = st.days_count || 1;
+      if (trDay) {
+        $("tr-duration").textContent = trDay;
+      } else if (trRange !== "today") {
+        $("tr-duration").textContent = daysCount + " 天累计";
+      } else {
+        $("tr-duration").textContent = dur > 0 ? fmtDuration(dur) : "今日刚启动";
+      }
+
+      // Populate single-day picker from 90-day daily index
+      const dailyList = (st.daily && st.daily.length ? st.daily : (lastTodayStats?.daily || []));
+      const daySel = $("tr-day");
+      const opts = ['<option value="">按范围汇总（已存 ' + dailyList.length + ' 天）</option>']
+        .concat([...dailyList].reverse().map((row) =>
+          '<option value="' + esc(row[0]) + '"' + (row[0] === trDay ? " selected" : "") + ">" +
+          esc(row[0]) + " · 代理 " + fmtBytes((row[1] || 0) + (row[2] || 0)) + "</option>"
+        ));
+      daySel.innerHTML = opts.join("");
+
+      const updatedClock = st.updated_at ? fmtClock(st.updated_at * 1000) : "";
+      const rangeDesc = viewingToday
+        ? ("● 今日实时（" + (st.date || "今天") + " · 更新于 " + (updatedClock || "—") + " · 每 " + (st.interval || 2) + " 秒刷新）")
+        : (trDay
+          ? ("历史单日：" + trDay + " · 保留 " + keepDays + " 天")
+          : ((st.date_from || "") + " ~ " + (st.date_to || "") + "（共 " + daysCount + " 天 / 保留 " + keepDays + " 天）"));
+      $("tr-range-info").textContent = rangeDesc;
+      $("tr-range-info").style.color = viewingToday ? "var(--ok)" : "var(--muted)";
+      if (mihomoTotal > 0) {
+        const cov = Math.min(100, (captured / mihomoTotal) * 100);
+        const gap = Math.max(0, mihomoTotal - captured);
+        $("tr-coverage-tag").textContent = "覆盖 " + cov.toFixed(1) + "%";
+        $("tr-coverage-tag").className = "tag " + (cov >= 85 ? "ok" : "warn");
+        $("tr-coverage-sub").textContent = "内核 " + fmtBytes(mihomoTotal) + (gap > 1024 ? (" · 未归因短连接约 " + fmtBytes(gap)) : " · 归因完整");
+      } else {
+        $("tr-coverage-tag").textContent = st.engine || "browser";
+        $("tr-coverage-tag").className = "tag";
+        $("tr-coverage-sub").textContent = (isCollectorActive() ? "路由器后台持续采集中" : "浏览器前台采集中") + " · 样本 " + (st.samples || 0);
+      }
+
+      // Top 1 proxy root domain
+      const proxyDoms = (st.domains || []).filter((d) => d.mode === "proxy");
+      const rootMap = new Map();
+      for (const d of proxyDoms) {
+        const r = rootDomain(d.host);
+        rootMap.set(r, (rootMap.get(r) || 0) + (d.down || 0) + (d.up || 0));
+      }
+      const top1 = [...rootMap.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (top1 && top1[1] > 0) {
+        $("tr-top1-host").textContent = top1[0];
+        $("tr-top1-host").title = top1[0];
+        $("tr-top1-pct").textContent = pTotal > 0 ? ((top1[1] / pTotal) * 100).toFixed(1) + "%" : "—";
+        $("tr-top1-val").textContent = fmtBytes(top1[1]) + "（根域名聚合）";
+      } else {
+        $("tr-top1-host").textContent = "暂无代理流量";
+        $("tr-top1-pct").textContent = "—";
+        $("tr-top1-val").textContent = "等待数据累计";
+      }
+
+      // Render table header & rows
+      const rows = sortTraffic(buildTrafficRows());
+      const sumTotal = rows.reduce((n, r) => n + r.total, 0);
+      $("tr-meta").textContent = rows.length + " 项 · 合计 " + fmtBytes(sumTotal);
+
+      const thSort = (key, label) => '<th data-tsort="' + key + '" class="' + (trSort === key ? "is-sort" : "") + '">' + label + (trSort === key ? (trDesc ? " ↓" : " ↑") : "") + "</th>";
+
+      if (trView === "client") {
+        $("tr-head").innerHTML = "<tr><th class='no-sort'>设备 IP</th>" + thSort("speed", "代理速率") + thSort("down", "下载") + thSort("up", "上传") + thSort("total", "总计与占比") + "<th class='no-sort'>直连流量</th>" + thSort("conns", "连接(活/累)") + "<th class='no-sort'>主要消耗域名</th></tr>";
+        if (!rows.length) { $("tr-body").innerHTML = '<tr><td colspan="8" class="empty">暂无设备流量记录</td></tr>'; return; }
+        $("tr-body").innerHTML = rows.map((r) => {
+          const pct = sumTotal > 0 ? (r.total / sumTotal) * 100 : 0;
+          return "<tr><td class='mono host'>" + esc(r.ip) + "</td>" +
+            '<td class="' + (r.speed > 100 ? "down" : "hint") + '">' + (r.speed > 0 ? fmtBps(r.speed) : "—") + "</td>" +
+            "<td class='down'>" + fmtBytes(r.down) + "</td><td class='up'>" + fmtBytes(r.up) + "</td>" +
+            '<td class="share-cell"><div class="share-top"><b>' + fmtBytes(r.total) + '</b><span class="share-pct">' + pct.toFixed(1) + '%</span></div><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(1, pct).toFixed(1) + '%"></div></div></td>' +
+            "<td class='hint'>" + fmtBytes((r.direct_down || 0) + (r.direct_up || 0)) + "</td>" +
+            "<td>" + (r.active || 0) + " / " + (r.conns || 0) + "</td>" +
+            '<td><button class="link-btn" data-jump-conn="' + esc(r.ip) + '">' + esc(r.top_host || "查看连接") + "</button></td></tr>";
+        }).join("");
+      } else if (trView === "chain") {
+        $("tr-head").innerHTML = "<tr><th class='no-sort'>出站节点 / 策略</th><th class='no-sort'>分类</th>" + thSort("speed", "实时速率") + thSort("down", "下载") + thSort("up", "上传") + thSort("total", "总计与占比") + thSort("conns", "连接(活/累)") + "<th class='no-sort'>操作</th></tr>";
+        if (!rows.length) { $("tr-body").innerHTML = '<tr><td colspan="8" class="empty">暂无出站节点记录</td></tr>'; return; }
+        $("tr-body").innerHTML = rows.map((r) => {
+          const pct = sumTotal > 0 ? (r.total / sumTotal) * 100 : 0;
+          return "<tr><td class='host'>" + esc(r.name) + "</td><td>" + modeTag(r.mode) + "</td>" +
+            '<td class="' + (r.speed > 100 ? "down" : "hint") + '">' + (r.speed > 0 ? fmtBps(r.speed) : "—") + "</td>" +
+            "<td class='down'>" + fmtBytes(r.down) + "</td><td class='up'>" + fmtBytes(r.up) + "</td>" +
+            '<td class="share-cell"><div class="share-top"><b>' + fmtBytes(r.total) + '</b><span class="share-pct">' + pct.toFixed(1) + '%</span></div><div class="bar-track"><div class="bar-fill' + (r.mode === "direct" ? " direct" : "") + '" style="width:' + Math.max(1, pct).toFixed(1) + '%"></div></div></td>' +
+            "<td>" + (r.active || 0) + " / " + (r.conns || 0) + "</td>" +
+            '<td><button class="btn btn-xs" data-jump-conn="' + esc(r.name) + '">看连接</button></td></tr>';
+        }).join("");
+      } else {
+        $("tr-head").innerHTML = "<tr><th class='no-sort'>" + (trView === "root" ? "根域名（点击展开子域名）" : "完整域名 / 目标 IP") + "</th>" + thSort("speed", "实时速率") + thSort("down", "下载") + thSort("up", "上传") + thSort("total", "总计与占比") + thSort("conns", "连接(活/累)") + "<th class='no-sort'>主要出站 / 规则</th><th class='no-sort'>排查</th></tr>";
+        if (!rows.length) { $("tr-body").innerHTML = '<tr><td colspan="8" class="empty">当前筛选条件下暂无流量记录</td></tr>'; return; }
+        let html = "";
+        const shown = rows.slice(0, 200);
+        for (const r of shown) {
+          const pct = sumTotal > 0 ? (r.total / sumTotal) * 100 : 0;
+          const hasSubs = trView === "root" && r.children && (r.children.length > 1 || (r.children.length === 1 && r.children[0].host !== r.host));
+          const key = r.host + "|" + r.mode;
+          const isOpen = !!expandedRoots[key];
+          const badges = (r.is_ip ? ' <span class="tag fake">IP</span>' : "") +
+            (trMode === "all" ? " " + modeTag(r.mode) : "") +
+            (hasSubs ? ' <span class="tag">' + r.children.length + " 子域</span>" : "");
+          const hostCell = hasSubs
+            ? '<span class="chev' + (isOpen ? "" : " is-closed") + '">▾</span> ' + esc(r.host) + badges
+            : esc(r.host) + badges;
+          const canLookup = !r.is_ip && !r.host.startsWith("(");
+          html += '<tr' + (hasSubs ? ' class="group-row" data-root-key="' + esc(key) + '"' : "") + ">" +
+            '<td class="host" title="' + esc(r.host) + '">' + hostCell + "</td>" +
+            '<td class="' + (r.speed > 100 ? "down" : "hint") + '">' + (r.speed > 0 ? fmtBps(r.speed) : "—") + "</td>" +
+            "<td class='down'>" + fmtBytes(r.down) + "</td><td class='up'>" + fmtBytes(r.up) + "</td>" +
+            '<td class="share-cell"><div class="share-top"><b>' + fmtBytes(r.total) + '</b><span class="share-pct">' + pct.toFixed(1) + '%</span></div><div class="bar-track"><div class="bar-fill' + (r.mode === "direct" ? " direct" : "") + '" style="width:' + Math.max(1, pct).toFixed(1) + '%"></div></div></td>' +
+            "<td>" + (r.active || 0) + " / " + (r.conns || 0) + "</td>" +
+            '<td><span class="tag' + (r.mode === "proxy" ? " proxy" : "") + '">' + esc(r.chain || "—") + '</span> <span class="hint">' + esc(r.rule || "") + "</span></td>" +
+            '<td><button class="btn btn-xs" data-jump-conn="' + esc(r.host) + '">连接</button>' +
+            (canLookup ? ' <button class="btn btn-xs" data-jump-lookup="' + esc(r.host) + '">查DNS</button>' : "") + "</td></tr>";
+
+          if (hasSubs && isOpen) {
+            for (const sub of r.children.slice(0, 40)) {
+              const spct = sumTotal > 0 ? (sub.total / sumTotal) * 100 : 0;
+              html += '<tr class="sub-row">' +
+                '<td class="mono" title="' + esc(sub.host) + '">' + esc(sub.host) + "</td>" +
+                '<td class="' + (sub.speed > 100 ? "down" : "hint") + '">' + (sub.speed > 0 ? fmtBps(sub.speed) : "—") + "</td>" +
+                "<td class='down'>" + fmtBytes(sub.down) + "</td><td class='up'>" + fmtBytes(sub.up) + "</td>" +
+                "<td>" + fmtBytes(sub.total) + ' <span class="share-pct">' + spct.toFixed(1) + "%</span></td>" +
+                "<td>" + (sub.active || 0) + " / " + (sub.conns || 0) + "</td>" +
+                '<td class="hint">' + esc(sub.chain || "") + (sub.src ? " · " + esc(sub.src) : "") + "</td>" +
+                '<td><button class="btn btn-xs" data-jump-conn="' + esc(sub.host) + '">连接</button> <button class="btn btn-xs" data-jump-lookup="' + esc(sub.host) + '">查DNS</button></td></tr>';
+            }
+          }
+        }
+        $("tr-body").innerHTML = html;
+      }
+
+      $("tr-footnote").textContent = isCollectorActive()
+        ? "数据由路由器后台采集服务实时汇总于内存（/tmp/mesl-dash），每 5 分钟、跨天及重启前自动持久化到 /etc/mesl-dash/data/days/，自动保留最近 " + keepDays + " 天。"
+        : "当前未检测到路由器后台采集服务，已自动降级为浏览器前台增量统计（刷新页面保留，关闭标签页暂停）。";
+    }
+
+    function syncRangeControls() {
+      $("tr-range-seg").querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("is-on", !trDay && b.dataset.trange === trRange);
+      });
+      $("tr-day").value = trDay;
+    }
+
+    // Traffic page events
+    $("tr-range-seg").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-trange]");
+      if (!btn) return;
+      trRange = btn.dataset.trange;
+      trDay = "";
+      syncRangeControls();
+      tickStats();
+    });
+    $("tr-day").addEventListener("change", () => {
+      const picked = $("tr-day").value;
+      if (picked && lastTodayStats && picked === lastTodayStats.date) {
+        trDay = "";
+        trRange = "today";
+      } else {
+        trDay = picked;
+      }
+      syncRangeControls();
+      tickStats();
+    });
+    $("tr-only-active").addEventListener("click", () => {
+      trOnlyActive = !trOnlyActive;
+      $("tr-only-active").classList.toggle("is-active", trOnlyActive);
+      renderTraffic();
+    });
+    $("tr-view-seg").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-tview]");
+      if (!btn) return;
+      trView = btn.dataset.tview;
+      $("tr-view-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.tview === trView));
+      renderTraffic();
+    });
+    $("tr-mode-seg").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-tmode]");
+      if (!btn) return;
+      trMode = btn.dataset.tmode;
+      $("tr-mode-seg").querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.tmode === trMode));
+      renderTraffic();
+    });
+    $("tr-filter").addEventListener("input", debounce(renderTraffic, 150));
+    $("tr-head").addEventListener("click", (ev) => {
+      const th = ev.target.closest("th[data-tsort]");
+      if (!th) return;
+      const k = th.dataset.tsort;
+      if (trSort === k) trDesc = !trDesc; else { trSort = k; trDesc = true; }
+      renderTraffic();
+    });
+    $("tr-body").addEventListener("click", (ev) => {
+      const jc = ev.target.closest("[data-jump-conn]");
+      if (jc) { ev.stopPropagation(); jumpToConns(jc.dataset.jumpConn); return; }
+      const jl = ev.target.closest("[data-jump-lookup]");
+      if (jl) { ev.stopPropagation(); jumpToLookup(jl.dataset.jumpLookup); return; }
+      const tr = ev.target.closest("tr[data-root-key]");
+      if (tr) {
+        const k = tr.dataset.rootKey;
+        expandedRoots[k] = !expandedRoots[k];
+        renderTraffic();
+      }
+    });
+    $("tr-export").addEventListener("click", () => {
+      const rows = sortTraffic(buildTrafficRows());
+      const csvEsc = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+      let lines = [];
+      if (trView === "client") {
+        lines.push(["IP", "ProxyDownBytes", "ProxyUpBytes", "DirectDownBytes", "DirectUpBytes", "Conns", "TopHost"].join(","));
+        rows.forEach((r) => lines.push([r.ip, r.proxy_down, r.proxy_up, r.direct_down, r.direct_up, r.conns, r.top_host].map(csvEsc).join(",")));
+      } else if (trView === "chain") {
+        lines.push(["Chain", "Mode", "DownBytes", "UpBytes", "TotalBytes", "Conns"].join(","));
+        rows.forEach((r) => lines.push([r.name, r.mode, r.down, r.up, r.total, r.conns].map(csvEsc).join(",")));
+      } else {
+        lines.push(["Host", "Mode", "DownBytes", "UpBytes", "TotalBytes", "Conns", "Chain", "Rule", "ClientIP"].join(","));
+        rows.forEach((r) => lines.push([r.host, r.mode, r.down, r.up, r.total, r.conns, r.chain, r.rule, r.src].map(csvEsc).join(",")));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "mesl-traffic-" + trView + "-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    $("tr-reset").addEventListener("click", async () => {
+      if (!confirm("确定清空【今天】的累计流量数据并重新开始计时？（不会删除历史日期的 90 天记录）")) return;
+      fgAcc = emptyFgAcc();
+      saveFgAcc();
+      try { await api("reset_stats", { scope: "today" }); } catch (_) {}
+      lastTodayStats = null;
+      lastViewStats = null;
+      renderTraffic();
+      updateOverviewStats();
+      setTimeout(tickStats, 1200);
+    });
+    $("tr-reset-all").addEventListener("click", async () => {
+      if (!confirm("确定清空【全部 90 天】的历史统计数据？此操作不可恢复。")) return;
+      fgAcc = emptyFgAcc();
+      saveFgAcc();
+      try { await api("reset_stats", { scope: "all" }); } catch (_) {}
+      lastTodayStats = null;
+      lastViewStats = null;
+      trRange = "today";
+      trDay = "";
+      syncRangeControls();
+      renderTraffic();
+      updateOverviewStats();
+      setTimeout(tickStats, 1200);
+    });
+
+    // -----------------------------------------------------------------------
+    // Connections page
+    // -----------------------------------------------------------------------
+    function normalizeConn(c, dtSec, nextBytesMap) {
+      const m = c.metadata || {};
+      const dst = c.dst || m.destinationIP || "";
+      const host = c.host || m.host || "";
+      const chainsArr = Array.isArray(c.chains) ? c.chains : (c.chains ? [String(c.chains)] : []);
+      const mode = classifyChains(chainsArr);
+      const id = c.id || ((c.proto || m.network || "") + ":" + (c.src || m.sourceIP || "") + ":" + (c.sport || m.sourcePort || "") + ">" + dst + ":" + (c.dport || m.destinationPort || ""));
+      const upload = Number(c.upload) || 0;
+      const download = Number(c.download) || 0;
+      const total = upload + download;
+      let speed = 0;
+      if (prevConnBytes.has(id) && dtSec > 0) {
+        const diff = total - prevConnBytes.get(id);
+        if (diff > 0) speed = diff / dtSec;
+      }
+      nextBytesMap.set(id, total);
+      const rule = c.rulePayload ? ((c.rule ? c.rule + "(" + c.rulePayload + ")" : c.rulePayload)) : (c.rule || "");
+      return {
+        id,
+        proto: (c.proto || m.network || "").toUpperCase(),
+        src: c.src || m.sourceIP || "",
+        sport: c.sport || m.sourcePort || "",
+        dst, dport: c.dport || m.destinationPort || "",
+        host, rule, mode,
+        leafChain: chainsArr[0] || "",
+        chains: chainsArr.join(" → "),
+        fake_ip: !!(c.fake_ip || /^198\.1[89]\./.test(dst)),
+        upload, download, speed
+      };
+    }
+
+    function connHost(c) { return c.host || (c.dst ? c.dst + (c.dport ? ":" + c.dport : "") : "—"); }
     function groupValue(c, key) {
       if (key === "host") return connHost(c);
       if (key === "src") return c.src || "—";
@@ -530,42 +1584,44 @@
     }
     function connRowHtml(c) {
       const mark = c.fake_ip ? ' <span class="tag fake">Fake-IP</span>' : "";
-      const chain = c.chains && !c.chains.startsWith("DIRECT") ? '<span class="tag proxy">' + esc(c.chains) + "</span>" : esc(c.chains || "—");
-      return "<tr><td class='host'>" + esc(connHost(c)) + mark + "</td><td>" + esc(c.proto) + "</td><td class='mono'>" + esc(c.src + (c.sport ? ":" + c.sport : "")) + "</td><td class='mono'>" + esc((c.dst || "") + (c.dport ? ":" + c.dport : "")) + "</td><td>" + esc(c.rule || "—") + "</td><td>" + chain + "</td><td class='down'>" + fmtBytes(c.download) + "</td><td class='up'>" + fmtBytes(c.upload) + "</td></tr>";
-    }
-    function sortConns(rows) {
-      rows.sort((a, b) => {
-        const av = a[sortKey], bv = b[sortKey];
-        const cmp = (typeof av === "number") ? av - bv : String(av).localeCompare(String(bv), "zh");
-        return sortDesc ? -cmp : cmp;
-      });
-      return rows;
+      const chain = c.mode === "proxy" ? '<span class="tag proxy">' + esc(c.chains) + "</span>" : esc(c.chains || "—");
+      const lookupBtn = c.host ? ' <button class="link-btn" style="font-size:11px;margin-left:4px" data-jump-lookup="' + esc(c.host) + '">查</button>' : "";
+      return "<tr><td class='host' title='" + esc(connHost(c)) + "'>" + esc(connHost(c)) + mark + lookupBtn + "</td>" +
+        "<td>" + esc(c.proto) + "</td>" +
+        "<td class='mono'>" + esc(c.src + (c.sport ? ":" + c.sport : "")) + "</td>" +
+        "<td class='mono'>" + esc((c.dst || "") + (c.dport ? ":" + c.dport : "")) + "</td>" +
+        "<td>" + esc(c.rule || "—") + "</td>" +
+        "<td>" + chain + "</td>" +
+        '<td class="' + (c.speed > 100 ? "down" : "hint") + '">' + (c.speed > 0 ? fmtBps(c.speed) : "—") + "</td>" +
+        "<td class='down'>" + fmtBytes(c.download) + "</td>" +
+        "<td class='up'>" + fmtBytes(c.upload) + "</td></tr>";
     }
     function renderConns() {
       const q = $("filter").value.trim().toLowerCase();
       const src = $("src-filter").value;
       let rows = lastConns.filter((c) => {
         if (onlyFake && !c.fake_ip) return false;
+        if (onlyProxy && c.mode !== "proxy") return false;
         if (src && c.src !== src) return false;
         if (!q) return true;
         return (c.host + " " + c.src + " " + c.dst + " " + c.rule + " " + c.chains + " " + c.proto).toLowerCase().includes(q);
       });
-      document.querySelectorAll("#page-connections th[data-group]").forEach((th) => {
-        th.classList.toggle("is-group", th.dataset.group === groupKey);
-      });
-      const clearBtn = $("clear-group");
-      if (clearBtn) {
-        clearBtn.hidden = !groupKey;
-        clearBtn.textContent = groupKey ? "取消分组" : "取消分组";
-      }
+      document.querySelectorAll("#page-connections th[data-group]").forEach((th) => th.classList.toggle("is-group", th.dataset.group === groupKey));
+      document.querySelectorAll("#page-connections th[data-sort]").forEach((th) => th.classList.toggle("is-sort", th.dataset.sort === sortKey));
+      $("clear-group").hidden = !groupKey;
+
       if (!rows.length) {
         $("conn-meta").textContent = "0 / " + lastConns.length;
-        $("conn-body").innerHTML = '<tr><td colspan="8" class="empty">没有匹配的连接</td></tr>';
+        $("conn-body").innerHTML = '<tr><td colspan="9" class="empty">没有匹配的连接</td></tr>';
         return;
       }
-      sortConns(rows);
+      rows.sort((a, b) => {
+        const av = a[sortKey], bv = b[sortKey];
+        const cmp = (typeof av === "number") ? av - bv : String(av).localeCompare(String(bv), "zh");
+        return sortDesc ? -cmp : cmp;
+      });
       if (!groupKey) {
-        $("conn-meta").textContent = rows.length + " / " + lastConns.length;
+        $("conn-meta").textContent = rows.length + " / " + lastConns.length + (connsPaused ? "（已暂停）" : "");
         $("conn-body").innerHTML = rows.slice(0, 250).map(connRowHtml).join("");
         return;
       }
@@ -575,66 +1631,24 @@
         if (!buckets.has(k)) buckets.set(k, []);
         buckets.get(k).push(c);
       });
-      const groups = [...buckets.entries()].sort((a, b) => b[1].length - a[1].length);
+      const groups = [...buckets.entries()].sort((a, b) => b[1].reduce((n, x) => n + x.download + x.upload, 0) - a[1].reduce((n, x) => n + x.download + x.upload, 0));
       $("conn-meta").textContent = groups.length + " 组 · " + rows.length + " / " + lastConns.length;
-      let html = "";
-      let dataShown = 0;
+      let html = "", dataShown = 0;
       groups.forEach(([label, items]) => {
         const closed = !!collapsedGroups[label];
-        const dl = items.reduce((n, c) => n + (c.download || 0), 0);
-        const ul = items.reduce((n, c) => n + (c.upload || 0), 0);
-        html += '<tr class="group-row" data-group="' + esc(label) + '"><td colspan="6"><span class="chev' + (closed ? " is-closed" : "") + '">▾</span> ' + esc(label) + ' <span class="tag">' + items.length + "</span></td><td class='down'>" + fmtBytes(dl) + "</td><td class='up'>" + fmtBytes(ul) + "</td></tr>";
+        const dl = items.reduce((n, c) => n + c.download, 0);
+        const ul = items.reduce((n, c) => n + c.upload, 0);
+        const spd = items.reduce((n, c) => n + c.speed, 0);
+        html += '<tr class="group-row" data-group="' + esc(label) + '"><td colspan="6"><span class="chev' + (closed ? " is-closed" : "") + '">▾</span> ' + esc(label) + ' <span class="tag">' + items.length + '</span></td><td class="' + (spd > 100 ? "down" : "hint") + '">' + (spd > 0 ? fmtBps(spd) : "—") + "</td><td class='down'>" + fmtBytes(dl) + "</td><td class='up'>" + fmtBytes(ul) + "</td></tr>";
         if (closed) return;
-        items.forEach((c) => {
-          if (dataShown >= 400) return;
-          html += connRowHtml(c);
-          dataShown++;
-        });
+        items.forEach((c) => { if (dataShown < 350) { html += connRowHtml(c); dataShown++; } });
       });
       $("conn-body").innerHTML = html;
     }
 
-    async function tickStatus() {
-      try {
-        const s = await api("status");
-        $("dot").classList.add("on");
-        $("endpoint").textContent = (s.clash_api && s.clash_api.found) ? s.clash_api.url : "观察模式";
-        renderIfaces(s.ifaces || []);
-        const hijack = s.dns_hijack || {};
-        $("ov-dns").textContent = hijack.detected ? "已劫持" : "未发现";
-        $("ov-dns").style.color = hijack.detected ? "var(--ok)" : "var(--warn)";
-        const proxy = (s.ifaces || []).filter((i) => i.role === "proxy");
-        const down = proxy.reduce((n, i) => n + (i.rx_bps || 0), 0);
-        const up = proxy.reduce((n, i) => n + (i.tx_bps || 0), 0);
-        $("up-rate").textContent = "↑ " + fmtBps(up);
-        $("down-rate").textContent = "↓ " + fmtBps(down);
-        $("ov-up").textContent = fmtBps(up);
-        $("ov-down").textContent = fmtBps(down);
-        const now = Date.now();
-        spark.push({ t: now, up, down });
-        pruneSpark(now);
-        if (hoverIdx >= spark.length) hoverIdx = spark.length - 1;
-        renderSpark();
-      } catch (e) {
-        $("dot").classList.remove("on");
-        $("endpoint").textContent = "读不到 API";
-      }
-    }
-
-    async function tickConns() {
-      try {
-        const c = await api("connections");
-        lastConns = (c.connections || []).map(normalizeConn);
-        $("ov-conns").textContent = String(lastConns.length);
-        $("ov-up-total").textContent = fmtBytes(c.uploadTotal || lastConns.reduce((n, x) => n + x.upload, 0));
-        $("ov-down-total").textContent = fmtBytes(c.downloadTotal || lastConns.reduce((n, x) => n + x.download, 0));
-        const ips = [...new Set(lastConns.map((x) => x.src).filter(Boolean))].sort();
-        const cur = $("src-filter").value;
-        $("src-filter").innerHTML = '<option value="">全部来源</option>' + ips.map((ip) => "<option" + (ip === cur ? " selected" : "") + ">" + esc(ip) + "</option>").join("");
-        renderConns();
-      } catch (_) {}
-    }
-
+    // -----------------------------------------------------------------------
+    // Rules, Proxies, Lookup
+    // -----------------------------------------------------------------------
     function renderRules() {
       const q = $("rule-filter").value.trim().toLowerCase();
       const typ = $("rule-type").value;
@@ -645,62 +1659,242 @@
       });
       $("rule-meta").textContent = rows.length + " / " + lastRules.length;
       const shown = rows.slice(0, 500);
-      if (!shown.length) {
-        $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">没有匹配的规则</td></tr>';
-        return;
-      }
-      $("rules-body").innerHTML = shown.map((x) =>
-        "<tr><td>" + esc(x.type) + "</td><td class='mono'>" + esc(x.payload || "") + "</td><td>" + esc(x.proxy || "") + "</td></tr>"
-      ).join("");
+      if (!shown.length) { $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">没有匹配的规则</td></tr>'; return; }
+      $("rules-body").innerHTML = shown.map((x) => "<tr><td>" + esc(x.type) + "</td><td class='mono'>" + esc(x.payload || "") + "</td><td>" + esc(x.proxy || "") + "</td></tr>").join("");
     }
-
     async function loadRules() {
       try {
         const r = await api("rules");
         lastRules = r.rules || [];
         const types = [...new Set(lastRules.map((x) => x.type).filter(Boolean))].sort();
         const cur = $("rule-type").value;
-        $("rule-type").innerHTML = '<option value="">全部类型</option>' + types.map((t) =>
-          "<option" + (t === cur ? " selected" : "") + ">" + esc(t) + "</option>"
-        ).join("");
+        $("rule-type").innerHTML = '<option value="">全部类型</option>' + types.map((t) => "<option" + (t === cur ? " selected" : "") + ">" + esc(t) + "</option>").join("");
         renderRules();
-      } catch (e) {
+      } catch (_) {
         lastRules = [];
-        $("rule-meta").textContent = "";
-        $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">无法读取规则</td></tr>';
+        $("rules-body").innerHTML = '<tr><td colspan="3" class="empty">无法读取规则（需 Mihomo API）</td></tr>';
       }
     }
 
+    function renderProxies() {
+      if (!lastProxies) return;
+      const q = $("proxy-filter").value.trim().toLowerCase();
+      const groups = Object.values(lastProxies).filter((p) => ["Selector", "URLTest", "Fallback", "LoadBalance", "Relay"].includes(p.type));
+      const filtered = groups.filter((g) => !q || g.name.toLowerCase().includes(q) || (g.all || []).some((n) => n.toLowerCase().includes(q)));
+      $("proxy-meta").textContent = filtered.length + " 个策略组";
+      if (!filtered.length) { $("proxy-groups").innerHTML = '<div class="empty">没有匹配的代理组</div>'; return; }
+      $("proxy-groups").innerHTML = filtered.map((g) => {
+        const now = g.now || "";
+        const allNodes = (g.all || []).filter((n) => !q || g.name.toLowerCase().includes(q) || n.toLowerCase().includes(q));
+        // Always pin current selected node to top so it is never hidden by truncation
+        const ordered = now && allNodes.includes(now) ? [now, ...allNodes.filter((n) => n !== now)] : allNodes;
+        const exp = !!expandedProxyGroups[g.name];
+        const limit = exp ? ordered.length : 18;
+        const items = ordered.slice(0, limit).map((n) =>
+          '<div class="proxy-row"><span' + (n === now ? ' class="now"' : "") + ">" + esc(n) + "</span>" + (n === now ? '<span class="tag proxy">当前</span>' : "") + "</div>"
+        ).join("");
+        const more = ordered.length > limit
+          ? '<div style="margin-top:8px"><button class="link-btn" data-exp-group="' + esc(g.name) + '">展开剩余 ' + (ordered.length - limit) + " 个节点</button></div>"
+          : (exp && ordered.length > 18 ? '<div style="margin-top:8px"><button class="link-btn" data-exp-group="' + esc(g.name) + '">收起</button></div>' : "");
+        return '<div class="card"><div class="card-head"><h2>' + esc(g.name) + " · " + esc(g.type) + '</h2><span class="tag">' + ordered.length + "</span></div>" + items + more + "</div>";
+      }).join("");
+    }
     async function loadProxies() {
       try {
         const r = await api("proxies");
-        const all = r.proxies || {};
-        const groups = Object.values(all).filter((p) => ["Selector", "URLTest", "Fallback", "LoadBalance", "Relay"].includes(p.type));
-        if (!groups.length) { $("proxy-groups").innerHTML = '<div class="empty">没有代理组</div>'; return; }
-        $("proxy-groups").innerHTML = groups.map((g) => {
-          const now = g.now || "";
-          const items = (g.all || []).slice(0, 24).map((n) => '<div class="proxy-row"><span' + (n === now ? ' class="now"' : "") + ">" + esc(n) + "</span>" + (n === now ? '<span class="tag proxy">当前</span>' : "") + "</div>").join("");
-          return '<div class="card"><h2>' + esc(g.name) + " · " + esc(g.type) + "</h2>" + items + "</div>";
-        }).join("");
+        lastProxies = r.proxies || {};
+        renderProxies();
       } catch (_) {
-        $("proxy-groups").innerHTML = '<div class="empty">无法读取代理组</div>';
+        $("proxy-groups").innerHTML = '<div class="empty">无法读取代理组（需 Mihomo API）</div>';
       }
     }
 
-    $("rule-filter").addEventListener("input", renderRules);
+    async function runLookup(domain) {
+      domain = (domain || "").trim();
+      if (!domain) return;
+      $("lookup-out").innerHTML = '<div class="verdict">查询中…</div>';
+      try {
+        const r = await api("lookup", { domain });
+        if (!r.ok) { $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>失败</b>' + esc(r.error || "") + "</div>"; return; }
+        const chips = (arr) => (arr || []).map((a) => '<span class="chip' + (/^198\.1[89]\./.test(a) ? " fake" : "") + '">' + esc(a) + "</span>").join("") || '<span class="chip">无记录</span>';
+        const title = { "fake-ip": "已被 Fake-IP 接管", "firewall-hijack": "防火墙劫持了全部 DNS", "split-dns": "DNS 被改写", "real-ip": "返回真实 IP", "no-answer": "没有解析结果" }[r.verdict] || r.verdict;
+        $("lookup-out").innerHTML = '<div class="verdict v-' + esc(r.verdict) + '"><b>' + esc(title) + "</b>" + esc(r.explain) +
+          '<div class="hint" style="margin-top:8px">127.0.0.1</div><div class="addrs">' + chips(r.local && r.local.addrs) + "</div>" +
+          '<div class="hint" style="margin-top:8px">223.5.5.5</div><div class="addrs">' + chips(r.public && r.public.addrs) + "</div></div>";
+      } catch (e) {
+        $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>查询失败</b>' + esc(e.message) + "</div>";
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Polling loop (visibility-aware + page-scoped for minimal router load)
+    // -----------------------------------------------------------------------
+    async function tickStatus(forceRefresh = false) {
+      try {
+        const s = await api("status", forceRefresh ? { refresh: 1 } : {});
+        lastStatus = s;
+        $("dot").classList.add("on");
+        const apiLabel = (s.clash_api && s.clash_api.found) ? s.clash_api.url : "Conntrack 模式";
+        const colLabel = (s.collector && s.collector.running) ? "后台采集运行中" : "前台采样模式";
+        $("endpoint").innerHTML = esc(apiLabel) + "<br>" + esc(colLabel);
+
+        // Compute lock-free browser-side interface rates
+        const tsMs = Number(s.ts_ms) || Date.now();
+        const dtSec = prevIfaceSnap ? Math.max(0.2, (tsMs - prevIfaceSnap.tsMs) / 1000) : 0;
+        const nextMap = {};
+        lastIfaces = (s.ifaces || []).map((i) => {
+          const rx = Number(i.rx) || 0, tx = Number(i.tx) || 0;
+          nextMap[i.name] = { rx, tx };
+          let rx_bps = Number(i.rx_bps) || 0, tx_bps = Number(i.tx_bps) || 0;
+          if (prevIfaceSnap && prevIfaceSnap.map[i.name] && dtSec > 0) {
+            const p = prevIfaceSnap.map[i.name];
+            rx_bps = Math.max(0, (rx - p.rx) / dtSec);
+            tx_bps = Math.max(0, (tx - p.tx) / dtSec);
+          }
+          return { ...i, rx, tx, rx_bps, tx_bps };
+        });
+        prevIfaceSnap = { tsMs, map: nextMap };
+        renderIfaces();
+
+        const hijack = s.dns_hijack || {};
+        $("ov-dns").textContent = hijack.detected ? "已劫持" : "未发现";
+        $("ov-dns").style.color = hijack.detected ? "var(--ok)" : "var(--warn)";
+        $("ov-dns-src").textContent = hijack.detected ? (hijack.source || "fw") : "none";
+        $("ov-dns-sub").textContent = hijack.detected ? ("命中 " + (hijack.packets || 0) + " 包 · " + fmtBytes(hijack.bytes || 0)) : "可能走 DoH 或未开透明 DNS";
+
+        // Pick best rate source: user picked iface -> proxy iface -> collector proxy rate -> wan iface
+        let down = 0, up = 0, badge = "proxy", subNote = "";
+        if (pickedIface) {
+          const found = lastIfaces.find((i) => i.name === pickedIface);
+          if (found) { down = found.rx_bps; up = found.tx_bps; badge = found.name; subNote = "网卡 " + found.name; }
+        } else {
+          const proxies = lastIfaces.filter((i) => i.role === "proxy");
+          if (proxies.length) {
+            down = proxies.reduce((n, i) => n + i.rx_bps, 0);
+            up = proxies.reduce((n, i) => n + i.tx_bps, 0);
+            badge = proxies.map((i) => i.name).join("+");
+            subNote = "代理网卡 " + badge;
+          } else {
+            const st = activeStats();
+            const hasColRate = st && st.totals && (st.samples > 1);
+            if (hasColRate) {
+              down = st.totals.proxy_rx_bps || 0;
+              up = st.totals.proxy_tx_bps || 0;
+              badge = "TPROXY";
+              subNote = "来自 Mihomo 代理连接";
+            } else {
+              const wans = lastIfaces.filter((i) => i.role === "wan");
+              down = wans.reduce((n, i) => n + i.rx_bps, 0);
+              up = wans.reduce((n, i) => n + i.tx_bps, 0);
+              badge = wans.length ? wans[0].name : "wan";
+              subNote = "无虚拟网卡，展示 WAN 速率";
+            }
+          }
+        }
+        $("rate-src").textContent = badge;
+        $("ov-rate-badge").textContent = badge;
+        $("up-rate").textContent = "↑ " + fmtBps(up);
+        $("down-rate").textContent = "↓ " + fmtBps(down);
+        $("ov-up").textContent = fmtBps(up);
+        $("ov-down").textContent = fmtBps(down);
+        $("ov-down-sub").textContent = subNote;
+        $("ov-up-sub").textContent = "客户端差分计算";
+
+        const now = Date.now();
+        spark.push({ t: now, up, down });
+        while (spark.length && spark[0].t < now - SPARK_MS) spark.shift();
+        if (hoverIdx >= spark.length) hoverIdx = spark.length - 1;
+        if (chartMode === "live") renderChart();
+        renderDiag();
+      } catch (_) {
+        $("dot").classList.remove("on");
+        $("endpoint").textContent = "读不到 API";
+      }
+    }
+
+    async function tickStats() {
+      try {
+        const viewingToday = isViewingToday();
+        if (curPage === "overview" || viewingToday) {
+          const s = await api("stats", { range: "today" });
+          if (s && s.ok && (s.samples > 0 || s.running || (s.daily && s.daily.length))) {
+            lastTodayStats = s;
+          } else {
+            lastTodayStats = null;
+          }
+          if (viewingToday) lastViewStats = lastTodayStats;
+        }
+        if (curPage === "traffic" && !viewingToday) {
+          const params = trDay ? { day: trDay } : { range: trRange };
+          const v = await api("stats", params);
+          if (v && v.ok) lastViewStats = v;
+        }
+        updateOverviewStats();
+        if (curPage === "traffic") renderTraffic();
+      } catch (_) {}
+    }
+
+    async function tickConns() {
+      if (connsPaused && curPage === "connections") return;
+      try {
+        const c = await api("connections");
+        const now = Date.now();
+        const dtSec = prevConnTs ? Math.max(0.5, (now - prevConnTs) / 1000) : 0;
+        const nextBytes = new Map();
+        lastConns = (c.connections || []).map((row) => normalizeConn(row, dtSec, nextBytes));
+        prevConnBytes = nextBytes;
+        prevConnTs = now;
+
+        // If router background collector is not running, feed foreground accumulator
+        if (!isCollectorActive()) {
+          ingestFgConns(c, lastConns);
+          updateOverviewStats();
+          if (curPage === "traffic") renderTraffic();
+        }
+
+        const ips = [...new Set(lastConns.map((x) => x.src).filter(Boolean))].sort();
+        const cur = $("src-filter").value;
+        $("src-filter").innerHTML = '<option value="">全部来源</option>' + ips.map((ip) => "<option" + (ip === cur ? " selected" : "") + ">" + esc(ip) + "</option>").join("");
+        if (curPage === "connections") renderConns();
+      } catch (_) {}
+    }
+
+    // Event bindings
+    $("refresh-diag").addEventListener("click", () => tickStatus(true));
+    $("rule-filter").addEventListener("input", debounce(renderRules, 150));
     $("rule-type").addEventListener("change", renderRules);
-    $("filter").addEventListener("input", renderConns);
+    $("proxy-filter").addEventListener("input", debounce(renderProxies, 150));
+    $("proxy-groups").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-exp-group]");
+      if (!btn) return;
+      const g = btn.dataset.expGroup;
+      expandedProxyGroups[g] = !expandedProxyGroups[g];
+      renderProxies();
+    });
+    $("filter").addEventListener("input", debounce(renderConns, 150));
     $("src-filter").addEventListener("change", renderConns);
     $("only-fake").addEventListener("click", () => {
       onlyFake = !onlyFake;
-      $("only-fake").textContent = onlyFake ? "显示全部" : "只看 Fake-IP";
+      $("only-fake").classList.toggle("is-active", onlyFake);
       renderConns();
+    });
+    $("only-proxy").addEventListener("click", () => {
+      onlyProxy = !onlyProxy;
+      $("only-proxy").classList.toggle("is-active", onlyProxy);
+      renderConns();
+    });
+    $("pause-conns").addEventListener("click", () => {
+      connsPaused = !connsPaused;
+      $("pause-conns").textContent = connsPaused ? "继续刷新" : "暂停刷新";
+      $("pause-conns").classList.toggle("is-active", connsPaused);
+      if (!connsPaused) tickConns();
+      else renderConns();
     });
     document.querySelectorAll("#page-connections th[data-group]").forEach((th) => {
       th.addEventListener("click", () => {
         const key = th.dataset.group;
-        if (groupKey === key) { groupKey = ""; collapsedGroups = {}; }
-        else { groupKey = key; collapsedGroups = {}; }
+        groupKey = (groupKey === key) ? "" : key;
+        collapsedGroups = {};
         renderConns();
       });
     });
@@ -712,39 +1906,50 @@
       });
     });
     $("conn-body").addEventListener("click", (ev) => {
+      const jl = ev.target.closest("[data-jump-lookup]");
+      if (jl) { ev.stopPropagation(); jumpToLookup(jl.dataset.jumpLookup); return; }
       const tr = ev.target.closest("tr.group-row");
       if (!tr) return;
       const k = tr.getAttribute("data-group");
       collapsedGroups[k] = !collapsedGroups[k];
       renderConns();
     });
-    $("clear-group").addEventListener("click", () => {
-      groupKey = "";
-      collapsedGroups = {};
-      renderConns();
-    });
-    $("lookup-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const domain = $("domain").value.trim();
-      if (!domain) return;
-      $("lookup-out").innerHTML = '<div class="verdict">查询中…</div>';
-      try {
-        const r = await api("lookup", { domain });
-        if (!r.ok) { $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>失败</b>' + esc(r.error || "") + "</div>"; return; }
-        const chips = (arr) => (arr || []).map((a) => '<span class="chip' + (/^198\.1[89]\./.test(a) ? " fake" : "") + '">' + esc(a) + "</span>").join("") || '<span class="chip">无记录</span>';
-        const title = { "fake-ip": "已被 Fake-IP 接管", "firewall-hijack": "防火墙劫持了全部 DNS", "split-dns": "DNS 被改写", "real-ip": "返回真实 IP", "no-answer": "没有解析结果" }[r.verdict] || r.verdict;
-        $("lookup-out").innerHTML = '<div class="verdict v-' + r.verdict + '"><b>' + title + "</b>" + esc(r.explain) +
-          '<div class="hint" style="margin-top:8px">127.0.0.1</div><div class="addrs">' + chips(r.local && r.local.addrs) + "</div>" +
-          '<div class="hint" style="margin-top:8px">223.5.5.5</div><div class="addrs">' + chips(r.public && r.public.addrs) + "</div></div>";
-      } catch (e) {
-        $("lookup-out").innerHTML = '<div class="verdict v-no-answer"><b>查询失败</b>' + esc(e.message) + "</div>";
+    $("clear-group").addEventListener("click", () => { groupKey = ""; collapsedGroups = {}; renderConns(); });
+    $("lookup-form").addEventListener("submit", (ev) => { ev.preventDefault(); runLookup($("domain").value); });
+
+    // Smart scheduler: stops all network requests when tab is hidden
+    let tickCount = 0;
+    let loopTimer = 0;
+    function scheduleLoop() {
+      clearInterval(loopTimer);
+      loopTimer = setInterval(() => {
+        if (document.hidden) return;
+        tickCount++;
+        // Status: every 2s on overview, every 4s elsewhere
+        if (curPage === "overview" || tickCount % 2 === 0) tickStatus();
+        // Stats: every 2s on overview or today traffic (live!); every 20s for multi-day range; skip polling past days
+        if (curPage === "overview") tickStats();
+        else if (curPage === "traffic") {
+          if (isViewingToday()) tickStats();
+          else if (!trDay && trRange !== "today" && tickCount % 10 === 0) tickStats();
+        }
+        // Connections: every 4s on connections page, or every 4s if collector isn't running
+        if ((curPage === "connections" || !isCollectorActive()) && tickCount % 2 === 0) tickConns();
+      }, 2000);
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        tickStatus();
+        if (curPage === "traffic" || curPage === "overview") tickStats();
+        if (curPage === "connections") tickConns();
       }
     });
 
     showPage((location.hash || "#overview").slice(1));
-    tickStatus(); tickConns();
-    setInterval(tickStatus, 2000);
-    setInterval(tickConns, 3000);
+    tickStatus();
+    tickStats();
+    tickConns();
+    scheduleLoop();
   </script>
 </body>
 </html>

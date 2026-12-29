@@ -1,0 +1,10 @@
+{
+	"admin/services/mesldash": {
+		"title": "MESL 观察",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "mesldash/index"
+		}
+	}
+}
