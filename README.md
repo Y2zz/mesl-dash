@@ -36,7 +36,19 @@ uclient-fetch -O /tmp/mesl-dash-install.sh https://raw.githubusercontent.com/Y2z
 卸载（停止后台采集器并清理所有文件）：
 
 ```sh
-sh /tmp/mesl-dash-install.sh --uninstall
+wget -O /tmp/mesl-dash-uninstall.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/uninstall.sh && sh /tmp/mesl-dash-uninstall.sh
+```
+
+没有 `wget` 时：
+
+```sh
+uclient-fetch -O /tmp/mesl-dash-uninstall.sh https://raw.githubusercontent.com/Y2zz/mesl-dash/main/uninstall.sh && sh /tmp/mesl-dash-uninstall.sh
+```
+
+如需卸载但保留 90 天历史数据（`/etc/mesl-dash/data`），可追加 `--keep-data`：
+
+```sh
+sh /tmp/mesl-dash-uninstall.sh --keep-data
 ```
 
 装好后打开：
